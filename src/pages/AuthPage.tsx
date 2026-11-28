@@ -4,6 +4,7 @@ import { ReportProblemDialog } from "src/components/ReportProblemDialog";
 import { useAuth } from "src/hooks/useAuth";
 import { useTheme } from "src/context/ThemeContext";
 import { getVersionInfo } from "src/api/version";
+import { HOCKEY_PLANNER_LANDING_URL } from "src/constants/links";
 
 const panelStyle: CSSProperties = {
   minHeight: "100vh",
@@ -627,6 +628,14 @@ export function AuthPage() {
       </div>
       <footer style={authFooterStyle}>
         <div style={authFooterInnerStyle}>
+          <a
+            href={HOCKEY_PLANNER_LANDING_URL}
+            target="_blank"
+            rel="noreferrer"
+            style={{ ...legalLinkStyle, color: "var(--hp-muted)" }}
+          >
+            Сайт Hockey Planner <span aria-hidden="true">↗</span>
+          </a>
           <Link to="/about" style={{ ...legalLinkStyle, color: "var(--hp-muted)" }}>
             О сервисе
           </Link>
