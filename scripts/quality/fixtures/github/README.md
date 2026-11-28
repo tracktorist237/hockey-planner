@@ -1,0 +1,35 @@
+# HP-95 F1: public GitHub provenance metadata
+
+`hp95-pr-provenance.json` is an allowlisted projection of real REST responses,
+captured read-only on 2026-11-28. It contains public IDs, SHAs, refs, workflow/job
+states/times and PR associations; no credentials, PR body, user records, author
+email, source payloads or logs. Values were not rewritten to manufacture an approval.
+
+Sources under `https://api.github.com/repos/tracktorist237/hockey-planner/`:
+
+* `pulls/26`
+* `actions/runs/45903910710`, `actions/runs/45903910628`
+* `actions/runs/45903017610`, `actions/runs/41657592745`
+* `actions/runs/45903910710/attempts/1/jobs`
+* `actions/runs/45903910628/attempts/1/jobs`
+* `check-runs/140196441507`
+
+The quality/security runs and native CodeQL result match PR #26's captured
+ID/number, head/base SHA/ref and repository IDs. Tests mutate copies only to
+exercise stale-base, wrong-PR, missing, malformed and ambiguous evidence, including
+newer invalid evidence alongside an older valid success. Matching metadata is not
+post-merge authorization.
+
+Crucially, the older run's immutable `head_sha` is `f088d3e...`, but its
+`pull_requests[0].head.sha` follows the current PR head `d40b4c7...`. GET run and
+attempt endpoints show this live association, not an immutable event snapshot.
+The observed merged PR #23 run has an empty `pull_requests` array. Do not infer
+that all GitHub runs behave identically, or accept an empty association as proof.
+
+Quality exposes a referenced reusable-workflow SHA; this security run exposes no
+equivalent immutable snapshot, and the native check association does not attest
+the historical comparison base. Thus exact association matching is necessary but
+insufficient. Production `verify` remains explicitly BLOCKED, even when every
+metadata comparison succeeds. A separately reviewed immutable provenance design is
+required before activation; no status/time/current-PR fallback or new approval
+mechanism is introduced by this fixture or correction.
