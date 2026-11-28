@@ -6,6 +6,7 @@ import { BottomNav } from "src/components/BottomNav";
 import { MainPageHeader } from "src/components/MainPageHeader";
 import { ReportProblemDialog } from "src/components/ReportProblemDialog";
 import { AppRole } from "src/constants/roles";
+import { HOCKEY_PLANNER_LANDING_URL } from "src/constants/links";
 import { useAuth } from "src/hooks/useAuth";
 import { ThemePreference, useTheme } from "src/context/ThemeContext";
 import { getActiveTeamPwaId, isStandalonePwa } from "src/utils/teamPwa";
@@ -643,6 +644,26 @@ export function SettingsPage({ onOpenDebug }: SettingsPageProps) {
           <h3 style={{ margin: "0 0 16px 0", fontSize: "18px", fontWeight: "600", color: "var(--hp-heading)" }}>Правовые документы</h3>
 
           <div style={{ display: "grid", gap: "10px" }}>
+            <a
+              href={HOCKEY_PLANNER_LANDING_URL}
+              target="_blank"
+              rel="noreferrer"
+              style={{
+                width: "100%",
+                border: "1px solid var(--hp-border)",
+                borderRadius: "12px",
+                padding: "13px 14px",
+                backgroundColor: "var(--hp-surface-soft)",
+                color: "var(--hp-heading)",
+                textAlign: "left",
+                fontSize: "15px",
+                fontWeight: 800,
+                cursor: "pointer",
+                boxSizing: "border-box",
+              }}
+            >
+              Сайт Hockey Planner <span aria-hidden="true">↗</span>
+            </a>
             {[
               ["О сервисе", "/about"],
               ["Контакты", "/contacts"],
