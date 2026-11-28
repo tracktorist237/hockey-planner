@@ -33,6 +33,10 @@ class Pending(Blocked):
     """Only an absent/unfinished post-merge security run may be polled."""
 
 
+class UnprovenPRBase(Blocked):
+    """Mutable REST associations cannot attest the security comparison's base."""
+
+
 def require(condition):
     if not condition:
         raise Blocked('Admission evidence missing or inconsistent')
@@ -139,6 +143,7 @@ def merged_pr(api, expected, event):
     number = candidates[0]['number']
     require(type(number) is int and number > 0)
     pr = api.get(f'pulls/{number}')
+    require(type(pr['id']) is int and pr['id'] > 0 and pr['number'] == number)
     require(pr['merged'] is True and pr['state'] == 'closed' and pr['draft'] is False)
     require(pr['merge_commit_sha'] == expected and pr['base']['ref'] == 'develop')
     canonical(pr['base']['repo'])
@@ -165,6 +170,20 @@ def run_identity(run, expected, path, event, branch):
     require(type(run['run_attempt']) is int and run['run_attempt'] > 0)
 
 
+def pr_association(evidence, pr):
+    """Require one exact association; this is NOT an immutable execution snapshot."""
+    associations = evidence.get('pull_requests')
+    require(isinstance(associations, list) and len(associations) == 1)
+    associated = associations[0]
+    require(isinstance(associated, dict))
+    require(associated.get('id') == pr['id'] and associated.get('number') == pr['number'])
+    for side in ('head', 'base'):
+        actual, expected = associated.get(side), pr[side]
+        require(isinstance(actual, dict) and isinstance(actual.get('repo'), dict))
+        require(actual.get('sha') == expected['sha'] and actual.get('ref') == expected['ref'])
+        require(actual['repo'].get('id') == expected['repo']['id'] == REPOSITORY_ID)
+
+
 def jobs_succeeded(api, run, expected, names, before=None):
     jobs = api.collection(f"actions/runs/{run['id']}/attempts/{run['run_attempt']}/jobs", 'jobs')
     accepted = {}
@@ -180,7 +199,7 @@ def jobs_succeeded(api, run, expected, names, before=None):
     return accepted
 
 
-def codeql_alerts_succeeded(api, expected, job, before):
+def codeql_alerts_succeeded(api, expected, job, before, pr):
     # The native PR alert-result check is separate from the successful SARIF
     # upload job. Develop push analyses do not emit this PR comparison check.
     checks = api.collection(f'commits/{expected}/check-runs?check_name=CodeQL&filter=latest', 'check_runs')
@@ -188,12 +207,13 @@ def codeql_alerts_succeeded(api, expected, job, before):
               check['app']['id'] == 57789 and check['app']['slug'] == 'github-advanced-security']
     require(bool(native))
     check = max(native, key=lambda row: row['id'])
+    pr_association(check, pr)
     require(check['head_sha'] == expected and check['status'] == 'completed' and check['conclusion'] == 'success')
     require(timestamp(job['started_at']) <= timestamp(check['started_at']) <=
             timestamp(check['completed_at']) <= before)
 
 
-def successful_run(api, expected, path, event, branch, names, before=None, wait=False):
+def successful_run(api, expected, path, event, branch, names, before=None, wait=False, pr=None):
     runs = api.collection(f'actions/workflows/{path.rsplit("/", 1)[1]}/runs?head_sha={expected}&event={event}',
                           'workflow_runs')
     if not runs:
@@ -203,6 +223,9 @@ def successful_run(api, expected, path, event, branch, names, before=None, wait=
     # Never fall back to an older successful run/attempt after a newer failure.
     run = max(runs, key=lambda row: row['id'])
     run_identity(run, expected, path, event, branch)
+    if event == 'pull_request':
+        require(isinstance(pr, dict) and before is not None)
+        pr_association(run, pr)
     if run['status'] != 'completed':
         if wait:
             raise Pending('Waiting for security completion')
@@ -212,11 +235,12 @@ def successful_run(api, expected, path, event, branch, names, before=None, wait=
         require(timestamp(run['updated_at']) <= before)
     jobs = jobs_succeeded(api, run, expected, names, before)
     if path == SECURITY and event == 'pull_request':
-        codeql_alerts_succeeded(api, expected, jobs['CodeQL'], before)
+        codeql_alerts_succeeded(api, expected, jobs['CodeQL'], before, pr)
     return run['id']
 
 
-def verify(expected, env, event, api):
+def _verify_metadata(expected, env, event, api):
+    """Validate all available metadata. Returning diagnostics never admits SSH."""
     context(expected, env, event)
     current_branch(api, expected)
     pr = merged_pr(api, expected, event)
@@ -231,12 +255,24 @@ def verify(expected, env, event, api):
     # Independently reject pre-merge CI bypass, including missing PR security.
     merged_at = timestamp(pr['merged_at'])
     head, branch = pr['head']['sha'], pr['head']['ref']
-    successful_run(api, head, VALIDATION, 'pull_request', branch, QUALITY_JOBS, merged_at)
-    successful_run(api, head, SECURITY, 'pull_request', branch, SECURITY_JOBS, merged_at)
+    successful_run(api, head, VALIDATION, 'pull_request', branch, QUALITY_JOBS, merged_at, pr=pr)
+    successful_run(api, head, SECURITY, 'pull_request', branch, SECURITY_JOBS, merged_at, pr=pr)
     security = successful_run(api, expected, SECURITY, 'push', 'develop', SECURITY_JOBS, wait=True)
     current_branch(api, expected)  # Recheck after the evidence reads/poll.
     return {'sourceSha': expected, 'reviewedHead': head, 'pullRequest': pr['number'],
             'validationRun': run_id, 'attempt': attempt, 'securityRun': security}
+
+
+def verify(expected, env, event, api):
+    _verify_metadata(expected, env, event, api)
+    # F1: live REST run/check pull_requests entries can follow the PR's CURRENT
+    # head and can be absent after merge; they do not attest the tested base.
+    # Quality has a referenced reusable-workflow SHA; security/native CodeQL do
+    # not expose equivalent immutable comparison provenance in this design.
+    # No switch, matching association, status or timing can replace that proof.
+    # Keep automatic admission blocked until a separately reviewed design can
+    # bind BOTH pre-merge executions and the native alert comparison immutably.
+    raise UnprovenPRBase('Immutable security/native CodeQL PR-base provenance unavailable')
 
 
 def admit(expected, *, wait_seconds=0):
@@ -268,6 +304,9 @@ def main():
         require(len(sys.argv) == 2 and sys.argv[1] in ('--wait', '--check'))
         evidence = admit(os.environ['GITHUB_SHA'], wait_seconds=2400 if sys.argv[1] == '--wait' else 0)
         print(json.dumps(evidence, sort_keys=True))  # Public identities only.
+    except UnprovenPRBase:
+        print('BLOCKED: immutable security/native CodeQL PR-base provenance unavailable.', file=sys.stderr)
+        return 1
     except Exception:
         print('BLOCKED: automatic staging admission not verified.', file=sys.stderr)
         return 1

@@ -1,8 +1,20 @@
 # HP-95 automatic frontend staging
 
-Implementation is **DISABLED / READY FOR SEPARATE OWNER SETTINGS**, not activation
-or post-merge proof. No GitHub settings, secrets, VPS state or backend code were
+Implementation is **BLOCKED / F1 IMMUTABLE PROVENANCE UNRESOLVED**, not ready for
+activation. Matching current REST PR associations cannot prove which base the
+pre-merge security/native CodeQL comparison tested. The public admission verifier
+therefore fails closed even if the switch is enabled and all metadata is green.
+No GitHub settings, secrets, VPS state or backend code were
 changed. Independent review is separate; this implementation cannot approve itself.
+
+F1 correction binds each pre-merge run and the native CodeQL check to exactly one
+canonical PR ID/number, head/base SHA/ref and repository IDs. Missing, mismatched
+or ambiguous associations block, without falling back to an older green result.
+These checks are necessary but do not turn mutable associations into execution
+attestations. [Recorded real API metadata](../scripts/quality/fixtures/github/README.md)
+demonstrates the limitation. No deployment path accepts the metadata-only helper's
+diagnostics as admission. A separately reviewed immutable provenance design remains
+required; owner settings or procedural assertions cannot substitute for it.
 
 ## Delivery flow and trust boundary
 
@@ -120,6 +132,11 @@ settings drift are **UNKNOWN** in this implementation session. Recheck before
 cutover; the table is evidence of inspection, not a configuration mechanism.
 
 ## One-time owner cutover — requires separate explicit authorization
+
+**BLOCKED by F1. The procedure below is a design reference, not executable cutover
+authorization. Do not remove reviewers or enable the switch on this implementation.
+The code must first gain independently reviewed immutable PR/base provenance for
+both pre-merge workflows and the native comparison. Green CI cannot waive this.**
 
 Do not execute this procedure merely because HP-95 is merged. Keep the activation
 variable absent while HP-95 goes through final exact-head CI, independent review,

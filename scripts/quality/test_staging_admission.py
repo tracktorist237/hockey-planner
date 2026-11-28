@@ -30,7 +30,7 @@ class FakeGitHub:
                     'GITHUB_ACTOR': 'tracktorist237', 'GITHUB_TRIGGERING_ACTOR': 'tracktorist237',
                     'GITHUB_WORKFLOW_REF': admission.REPOSITORY + '/' + admission.DEPLOY + '@refs/heads/develop',
                     'GITHUB_WORKFLOW_SHA': SOURCE, 'GITHUB_RUN_ID': '10', 'GITHUB_RUN_ATTEMPT': '1'}
-        self.pr = {'number': 95, 'merged': True, 'state': 'closed', 'draft': False,
+        self.pr = {'id': 9500, 'number': 95, 'merged': True, 'state': 'closed', 'draft': False,
                    'merge_commit_sha': SOURCE, 'merged_at': NOW, 'merged_by': admission.OWNER.copy(),
                    'body': REVIEW, 'head': {'sha': HEAD, 'ref': 'quality/hp-95', 'repo': REPO.copy()},
                    'base': {'sha': BEFORE, 'ref': 'develop', 'repo': REPO.copy()}}
@@ -51,14 +51,18 @@ class FakeGitHub:
         self.security = self.add_run(40, SOURCE, admission.SECURITY, 'push', 'develop', admission.SECURITY_JOBS)
         self.native = {'id': 100, 'name': 'CodeQL', 'app': {'id': 57789, 'slug': 'github-advanced-security'},
                        'head_sha': HEAD, 'status': 'completed', 'conclusion': 'success',
-                       'started_at': EARLIER, 'completed_at': EARLIER}
+                       'started_at': EARLIER, 'completed_at': EARLIER, 'pull_requests': [self.association()]}
         self.rows[f'commits/{HEAD}/check-runs?check_name=CodeQL&filter=latest'] = [self.native]
 
     def run(self, number, expected, path, event, branch):
         return {'id': number, 'head_sha': expected, 'path': path, 'event': event, 'head_branch': branch,
                 'repository': REPO.copy(), 'head_repository': REPO.copy(), 'run_attempt': 1,
                 'status': 'completed', 'conclusion': 'success', 'updated_at': EARLIER,
-                'actor': admission.OWNER.copy(), 'triggering_actor': admission.OWNER.copy()}
+                'actor': admission.OWNER.copy(), 'triggering_actor': admission.OWNER.copy(),
+                'pull_requests': [self.association()] if event == 'pull_request' else []}
+
+    def association(self):
+        return copy.deepcopy({key: self.pr[key] for key in ('id', 'number', 'head', 'base')})
 
     def add_jobs(self, run, names):
         self.rows[f"actions/runs/{run['id']}/attempts/1/jobs"] = [
@@ -78,16 +82,30 @@ class FakeGitHub:
         return self.rows[path]
 
     def verify(self):
-        return admission.verify(SOURCE, self.env, self.event, self)
+        # Exercise every metadata gate independently of the public fail-closed
+        # provenance barrier, so that the barrier cannot mask a regression.
+        return admission._verify_metadata(SOURCE, self.env, self.event, self)
 
 
 class AdmissionTests(unittest.TestCase):
-    def test_protected_develop_human_merge_admits_exact_source(self):
+    def test_same_head_success_for_stale_base_never_substitutes_for_current_pr_comparison(self):
+        for name in ('pr_validation', 'pr_security', 'native'):
+            api = FakeGitHub()
+            getattr(api, name)['pull_requests'][0]['base']['sha'] = 'd' * 40
+            with self.subTest(evidence=name), self.assertRaises(admission.Blocked):
+                api.verify()
+
+    def test_protected_develop_human_merge_metadata_matches_exact_source(self):
         api = FakeGitHub()
         self.assertEqual(api.verify(), {'sourceSha': SOURCE, 'reviewedHead': HEAD, 'pullRequest': 95,
                                        'validationRun': 10, 'attempt': 1, 'securityRun': 40})
         api.pr['body'] = 'Review report\r\n' + REVIEW + '\r\n'
         self.assertEqual(api.verify()['reviewedHead'], HEAD)
+
+    def test_matching_metadata_never_authorizes_unproven_security_base(self):
+        api = FakeGitHub()
+        with self.assertRaises(admission.UnprovenPRBase):
+            admission.verify(SOURCE, api.env, api.event, api)
 
     def test_activation_event_repository_and_branch_matrix(self):
         changes = {admission.SWITCH: (None, '', 'false', 'true', SOURCE),
@@ -289,7 +307,8 @@ class AdmissionTests(unittest.TestCase):
             with patch.dict(os.environ, {**api.env, **credentials, 'GITHUB_EVENT_PATH': str(event)}, clear=True), \
                     patch.object(admission, 'GitHub', return_value=api), \
                     patch.object(admission.subprocess, 'check_output', return_value=(SOURCE + '\n').encode()) as git:
-                self.assertEqual(admission.admit(SOURCE)['sourceSha'], SOURCE)
+                with self.assertRaises(admission.UnprovenPRBase):
+                    admission.admit(SOURCE)
                 self.assertFalse(set(credentials) & set(git.call_args.kwargs['env']))
 
 
