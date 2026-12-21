@@ -468,6 +468,12 @@ export const EventsListPage = ({
   const [isCreateFabVisible, setIsCreateFabVisible] = useState(true);
   const lastScrollYRef = useRef(0);
   const canCreateEvents = canManageTeamEvents;
+  const profileEditPath =
+    currentUser?.id &&
+    currentUser.firstName?.trim().toLowerCase() === "новый" &&
+    currentUser.lastName?.trim().toLowerCase() === "игрок"
+      ? `/users/${encodeURIComponent(currentUser.id)}/edit?next=%2Fevents`
+      : null;
 
   const loadTeams = useCallback(async () => {
     setTeamsLoading(true);
@@ -643,6 +649,42 @@ export const EventsListPage = ({
       </div>
 
       <div data-swipe-tabs-content style={{ padding: "16px", overflowAnchor: "none" }}>
+        {profileEditPath && (
+          <div
+            style={{
+              marginBottom: 14,
+              padding: "12px 14px",
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "space-between",
+              flexWrap: "wrap",
+              gap: 12,
+              border: "1px solid var(--hp-border)",
+              borderRadius: 14,
+              background: "var(--hp-surface)",
+            }}
+          >
+            <p style={{ margin: 0, color: "var(--hp-text)", fontSize: 14, lineHeight: 1.4 }}>
+              Укажите своё имя и фамилию в профиле.
+            </p>
+            <button
+              type="button"
+              onClick={() => navigate(profileEditPath)}
+              style={{
+                minHeight: 40,
+                padding: "8px 12px",
+                border: "1px solid var(--hp-border)",
+                borderRadius: 11,
+                background: "var(--hp-surface-soft)",
+                color: "var(--hp-primary-text)",
+                fontWeight: 700,
+                cursor: "pointer",
+              }}
+            >
+              Заполнить профиль
+            </button>
+          </div>
+        )}
         {!teamsLoading && currentUser?.id && teams.length === 0 && (
           <div
             style={{
