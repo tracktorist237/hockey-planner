@@ -1,0 +1,271 @@
+{
+  "captured_at": "2026-11-28T17:34:13.373746+00:00",
+  "repository": "tracktorist237/hockey-planner",
+  "pr": {
+    "id": 5517831816,
+    "number": 26,
+    "head": {
+      "sha": "d40b4c73a4e17074a6dc48c54205a109098bc5e7",
+      "ref": "quality/hp-95-automatic-staging",
+      "repo": {
+        "id": 1146646574,
+        "full_name": "tracktorist237/hockey-planner"
+      }
+    },
+    "base": {
+      "sha": "fae1b5aa8a38123c28ac1cbed4ece5c640c5a6b1",
+      "ref": "develop",
+      "repo": {
+        "id": 1146646574,
+        "full_name": "tracktorist237/hockey-planner"
+      }
+    }
+  },
+  "runs": {
+    "quality": {
+      "id": 45903910710,
+      "head_sha": "d40b4c73a4e17074a6dc48c54205a109098bc5e7",
+      "path": ".github/workflows/frontend-pr-checks.yml",
+      "event": "pull_request",
+      "head_branch": "quality/hp-95-automatic-staging",
+      "run_attempt": 1,
+      "status": "completed",
+      "conclusion": "success",
+      "updated_at": "2026-11-26T22:22:23Z",
+      "pull_requests": [
+        {
+          "url": "https://api.github.com/repos/tracktorist237/hockey-planner/pulls/26",
+          "id": 5517831816,
+          "number": 26,
+          "head": {
+            "ref": "quality/hp-95-automatic-staging",
+            "sha": "d40b4c73a4e17074a6dc48c54205a109098bc5e7",
+            "repo": {
+              "id": 1146646574,
+              "url": "https://api.github.com/repos/tracktorist237/hockey-planner",
+              "name": "hockey-planner"
+            }
+          },
+          "base": {
+            "ref": "develop",
+            "sha": "fae1b5aa8a38123c28ac1cbed4ece5c640c5a6b1",
+            "repo": {
+              "id": 1146646574,
+              "url": "https://api.github.com/repos/tracktorist237/hockey-planner",
+              "name": "hockey-planner"
+            }
+          }
+        }
+      ],
+      "referenced_workflows": [
+        {
+          "path": "tracktorist237/hockey-planner/.github/workflows/validate.yml@1855f7511a57c19d98ae348f19aafde6829d7db7",
+          "sha": "1855f7511a57c19d98ae348f19aafde6829d7db7",
+          "ref": "refs/pull/26/merge"
+        }
+      ],
+      "repository": {
+        "id": 1146646574,
+        "full_name": "tracktorist237/hockey-planner"
+      },
+      "head_repository": {
+        "id": 1146646574,
+        "full_name": "tracktorist237/hockey-planner"
+      }
+    },
+    "security": {
+      "id": 45903910628,
+      "head_sha": "d40b4c73a4e17074a6dc48c54205a109098bc5e7",
+      "path": ".github/workflows/security-audit.yml",
+      "event": "pull_request",
+      "head_branch": "quality/hp-95-automatic-staging",
+      "run_attempt": 1,
+      "status": "completed",
+      "conclusion": "success",
+      "updated_at": "2026-11-26T22:19:45Z",
+      "pull_requests": [
+        {
+          "url": "https://api.github.com/repos/tracktorist237/hockey-planner/pulls/26",
+          "id": 5517831816,
+          "number": 26,
+          "head": {
+            "ref": "quality/hp-95-automatic-staging",
+            "sha": "d40b4c73a4e17074a6dc48c54205a109098bc5e7",
+            "repo": {
+              "id": 1146646574,
+              "url": "https://api.github.com/repos/tracktorist237/hockey-planner",
+              "name": "hockey-planner"
+            }
+          },
+          "base": {
+            "ref": "develop",
+            "sha": "fae1b5aa8a38123c28ac1cbed4ece5c640c5a6b1",
+            "repo": {
+              "id": 1146646574,
+              "url": "https://api.github.com/repos/tracktorist237/hockey-planner",
+              "name": "hockey-planner"
+            }
+          }
+        }
+      ],
+      "referenced_workflows": [],
+      "repository": {
+        "id": 1146646574,
+        "full_name": "tracktorist237/hockey-planner"
+      },
+      "head_repository": {
+        "id": 1146646574,
+        "full_name": "tracktorist237/hockey-planner"
+      }
+    },
+    "old_quality_mutable_association": {
+      "id": 45903017610,
+      "head_sha": "f088d3eca29a58fe134091bc5f24a567a2801e7e",
+      "path": ".github/workflows/frontend-pr-checks.yml",
+      "event": "pull_request",
+      "head_branch": "quality/hp-95-automatic-staging",
+      "run_attempt": 1,
+      "status": "completed",
+      "conclusion": "failure",
+      "updated_at": "2026-11-26T22:10:48Z",
+      "pull_requests": [
+        {
+          "url": "https://api.github.com/repos/tracktorist237/hockey-planner/pulls/26",
+          "id": 5517831816,
+          "number": 26,
+          "head": {
+            "ref": "quality/hp-95-automatic-staging",
+            "sha": "d40b4c73a4e17074a6dc48c54205a109098bc5e7",
+            "repo": {
+              "id": 1146646574,
+              "url": "https://api.github.com/repos/tracktorist237/hockey-planner",
+              "name": "hockey-planner"
+            }
+          },
+          "base": {
+            "ref": "develop",
+            "sha": "fae1b5aa8a38123c28ac1cbed4ece5c640c5a6b1",
+            "repo": {
+              "id": 1146646574,
+              "url": "https://api.github.com/repos/tracktorist237/hockey-planner",
+              "name": "hockey-planner"
+            }
+          }
+        }
+      ],
+      "referenced_workflows": [
+        {
+          "path": "tracktorist237/hockey-planner/.github/workflows/validate.yml@53532829a06cff5943f52aa5efa186e6ab48b3be",
+          "sha": "53532829a06cff5943f52aa5efa186e6ab48b3be",
+          "ref": "refs/pull/26/merge"
+        }
+      ],
+      "repository": {
+        "id": 1146646574,
+        "full_name": "tracktorist237/hockey-planner"
+      },
+      "head_repository": {
+        "id": 1146646574,
+        "full_name": "tracktorist237/hockey-planner"
+      }
+    },
+    "merged_pr_missing_association": {
+      "id": 41657592745,
+      "head_sha": "3eb82d1728d3063bc4ecb02a5b0250a8e8050f63",
+      "path": ".github/workflows/frontend-pr-checks.yml",
+      "event": "pull_request",
+      "head_branch": "quality/hp-51-event-map-links",
+      "run_attempt": 1,
+      "status": "completed",
+      "conclusion": "success",
+      "updated_at": "2026-11-03T14:54:25Z",
+      "pull_requests": [],
+      "referenced_workflows": [
+        {
+          "path": "tracktorist237/hockey-planner/.github/workflows/validate.yml@343ea280d5f4a80a2134b94cc8d033a4aa2acb1d",
+          "sha": "343ea280d5f4a80a2134b94cc8d033a4aa2acb1d",
+          "ref": "refs/pull/23/merge"
+        }
+      ],
+      "repository": {
+        "id": 1146646574,
+        "full_name": "tracktorist237/hockey-planner"
+      },
+      "head_repository": {
+        "id": 1146646574,
+        "full_name": "tracktorist237/hockey-planner"
+      }
+    }
+  },
+  "native": {
+    "id": 140196441507,
+    "name": "CodeQL",
+    "head_sha": "d40b4c73a4e17074a6dc48c54205a109098bc5e7",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-11-26T22:19:36Z",
+    "completed_at": "2026-11-26T22:19:40Z",
+    "pull_requests": [
+      {
+        "url": "https://api.github.com/repos/tracktorist237/hockey-planner/pulls/26",
+        "id": 5517831816,
+        "number": 26,
+        "head": {
+          "ref": "quality/hp-95-automatic-staging",
+          "sha": "d40b4c73a4e17074a6dc48c54205a109098bc5e7",
+          "repo": {
+            "id": 1146646574,
+            "url": "https://api.github.com/repos/tracktorist237/hockey-planner",
+            "name": "hockey-planner"
+          }
+        },
+        "base": {
+          "ref": "develop",
+          "sha": "fae1b5aa8a38123c28ac1cbed4ece5c640c5a6b1",
+          "repo": {
+            "id": 1146646574,
+            "url": "https://api.github.com/repos/tracktorist237/hockey-planner",
+            "name": "hockey-planner"
+          }
+        }
+      }
+    ],
+    "app": {
+      "id": 57789,
+      "slug": "github-advanced-security"
+    }
+  },
+  "jobs": {
+    "quality": [
+      {
+        "name": "validation / Frontend quality gate",
+        "run_id": 45903910710,
+        "head_sha": "d40b4c73a4e17074a6dc48c54205a109098bc5e7",
+        "status": "completed",
+        "conclusion": "success",
+        "started_at": "2026-11-26T22:18:23Z",
+        "completed_at": "2026-11-26T22:22:22Z"
+      }
+    ],
+    "security": [
+      {
+        "name": "Deterministic dependency audit",
+        "run_id": 45903910628,
+        "head_sha": "d40b4c73a4e17074a6dc48c54205a109098bc5e7",
+        "status": "completed",
+        "conclusion": "success",
+        "started_at": "2026-11-26T22:18:31Z",
+        "completed_at": "2026-11-26T22:19:04Z"
+      },
+      {
+        "name": "CodeQL",
+        "run_id": 45903910628,
+        "head_sha": "d40b4c73a4e17074a6dc48c54205a109098bc5e7",
+        "status": "completed",
+        "conclusion": "success",
+        "started_at": "2026-11-26T22:18:31Z",
+        "completed_at": "2026-11-26T22:19:45Z"
+      }
+    ]
+  }
+}
