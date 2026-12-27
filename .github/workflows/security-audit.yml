@@ -49,6 +49,8 @@ jobs:
           retention-days: 7
   codeql:
     name: CodeQL
+    outputs:
+      sarif-id: ${{ steps.analyze.outputs.sarif-id }}
     if: github.repository == 'tracktorist237/hockey-planner' && ((github.event_name == 'pull_request' && github.base_ref == 'develop' && startsWith(github.ref, 'refs/pull/')) || (github.ref == 'refs/heads/develop' && (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')))
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -64,6 +66,16 @@ jobs:
         with:
           languages: javascript-typescript
           build-mode: none
-      - uses: github/codeql-action/analyze@7999b86c43a865dc79d8923397f35af22de63401 # v4
+      - id: analyze
+        uses: github/codeql-action/analyze@7999b86c43a865dc79d8923397f35af22de63401 # v4
         with:
           category: hp77-javascript-typescript
+  candidate:
+    if: github.event_name == 'pull_request' && github.repository == 'tracktorist237/hockey-planner' && github.base_ref == 'develop' && startsWith(github.ref, 'refs/pull/') && github.event.pull_request.head.repo.id == github.event.repository.id
+    needs: [dependencies, codeql]
+    permissions:
+      contents: read
+      security-events: read
+    uses: ./.github/workflows/pr-candidate.yml
+    with:
+      sarif-id: ${{ needs.codeql.outputs.sarif-id }}

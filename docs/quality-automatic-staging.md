@@ -16,12 +16,28 @@ demonstrates the limitation. No deployment path accepts the metadata-only helper
 diagnostics as admission. A separately reviewed immutable provenance design remains
 required; owner settings or procedural assertions cannot substitute for it.
 
-The verifier also checks the exact validation attempt's local reusable workflow
-reference. It resolves the tested commit by SHA, checks both ordered parents
-against the merged PR's base and head and compares its Git tree with the actual
-develop merge. The two commit IDs may differ. The PR #30 fixture demonstrates
-this comparison and the independent rejection of empty PR associations.
-This additional check cannot lift the F1 block.
+## Comparing the tested and published sources
+
+The verifier requires both selected PR workflow attempts to reference the same
+test merge on `refs/pull/<number>/merge`. It checks the complete local workflow
+path and SHA for `validate.yml` and `pr-candidate.yml` respectively. It reads the
+test commit by SHA, checks its ordered parents against the PR base and head and
+compares its Git tree with the actual develop merge. The commit IDs may differ.
+PR #30 is a recorded example. Its earlier security run lacks this reference and
+all three post-merge associations were empty. It is ineligible for automatic replay.
+
+On same-repository PRs to develop, the security workflow passes the analyze step's
+SARIF upload ID to a separate read-only job after both security jobs succeed. The
+job checks processing and retrieves the analysis by that ID, requiring a single
+error-free CodeQL row for this candidate, PR ref, category and analysis key.
+It prints only diagnostic IDs and SHAs. It receives no staging secrets or write
+permissions. The deploy workflow never consumes the log as proof of approval.
+
+This PR-controlled diagnostic cannot authenticate the native CodeQL alert verdict
+or the independent reviewer. Keep `UnprovenPRBase` in place until a trusted
+pre-merge issuer binds those decisions to the tested candidate and negative
+end-to-end tests pass. Do not merge this draft or run the cutover below while
+delivery is blocked. The manual HP-93 workflow on develop remains in service.
 
 ## Delivery flow and trust boundary
 

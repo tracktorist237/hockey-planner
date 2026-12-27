@@ -45,9 +45,12 @@ class ProvenanceTests(unittest.TestCase):
         pr, tested, merged = data['pr'], data['tested'], data['merged']
         self.assertNotEqual(tested['sha'], merged['sha'])
         api = RecordedGitHub()
-        rows = {'actions/runs/52142041081/attempts/1': data['quality'], 'commits/' + tested['sha']: tested}
+        rows = {'actions/runs/52142041081/attempts/1': data['quality'],
+                'actions/runs/52142041093/attempts/1': data['security'], 'commits/' + tested['sha']: tested}
         api.get = rows.__getitem__
-        admission.compare_candidate(api, pr, merged, data['quality'])
+        self.assertEqual(admission.compare_candidate(api, pr, merged, data['quality']), tested['sha'])
+        with self.assertRaises(admission.Blocked):
+            admission.workflow_merge(api, pr, data['security'], admission.SECURITY, admission.SECURITY_CALL)
         for name in ('quality', 'security', 'native'):
             self.assertEqual(data[name]['pull_requests'], [])
             with self.subTest(source=name), self.assertRaises(admission.Blocked):

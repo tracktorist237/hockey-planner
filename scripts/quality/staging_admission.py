@@ -22,6 +22,7 @@ DEPLOY = '.github/workflows/deploy-staging-vps.yml'
 VALIDATION = '.github/workflows/frontend-pr-checks.yml'
 VALIDATE_CALL = '.github/workflows/validate.yml'
 SECURITY = '.github/workflows/security-audit.yml'
+SECURITY_CALL = '.github/workflows/pr-candidate.yml'
 QUALITY_JOBS = {'validation / Frontend quality gate'}
 SECURITY_JOBS = {'Deterministic dependency audit', 'CodeQL'}
 
@@ -195,6 +196,7 @@ def compare_candidate(api, pr, merged, quality):
     candidate = workflow_merge(api, pr, quality, VALIDATION, VALIDATE_CALL)
     tested = api.get('commits/' + candidate)
     require(merge_tree(tested, candidate, pr) == merge_tree(merged, pr['merge_commit_sha'], pr))
+    return candidate
 
 
 def run_identity(run, expected, path, event, branch):
@@ -292,8 +294,10 @@ def _verify_metadata(expected, env, event, api):
     merged_at = timestamp(pr['merged_at'])
     head, branch = pr['head']['sha'], pr['head']['ref']
     quality = successful_run(api, head, VALIDATION, 'pull_request', branch, QUALITY_JOBS, merged_at, pr=pr)
-    compare_candidate(api, pr, merged, quality)
-    successful_run(api, head, SECURITY, 'pull_request', branch, SECURITY_JOBS, merged_at, pr=pr)
+    pr_security = successful_run(api, head, SECURITY, 'pull_request', branch,
+                                 SECURITY_JOBS | {'candidate / Verify CodeQL candidate'}, merged_at, pr=pr)
+    candidate = compare_candidate(api, pr, merged, quality)
+    require(candidate == workflow_merge(api, pr, pr_security, SECURITY, SECURITY_CALL))
     security = successful_run(api, expected, SECURITY, 'push', 'develop', SECURITY_JOBS, wait=True)
     current_branch(api, expected)  # Recheck after the evidence reads/poll.
     return {'sourceSha': expected, 'reviewedHead': head, 'pullRequest': pr['number'],
@@ -304,8 +308,8 @@ def verify(expected, env, event, api):
     _verify_metadata(expected, env, event, api)
     # F1: live REST run/check pull_requests entries can follow the PR's CURRENT
     # head and can be absent after merge; they do not attest the tested base.
-    # Quality has a referenced reusable-workflow SHA; security/native CodeQL do
-    # not expose equivalent immutable comparison provenance in this design.
+    # The two reusable-workflow SHAs and processed SARIF diagnostic bind the
+    # candidate, but cannot authenticate the native alert decision or review.
     # No switch, matching association, status or timing can replace that proof.
     # Keep automatic admission blocked until a separately reviewed design can
     # bind BOTH pre-merge executions and the native alert comparison immutably.

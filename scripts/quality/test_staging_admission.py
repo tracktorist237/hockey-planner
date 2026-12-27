@@ -51,7 +51,9 @@ class FakeGitHub:
         self.rows['commits/' + CANDIDATE] = {
             'sha': CANDIDATE, 'commit': {'tree': {'sha': TREE}}, 'parents': [{'sha': BEFORE}, {'sha': HEAD}]}
         self.add_attempt(self.pr_validation, admission.VALIDATE_CALL)
-        self.pr_security = self.add_run(30, HEAD, admission.SECURITY, 'pull_request', 'quality/hp-95', admission.SECURITY_JOBS)
+        self.pr_security = self.add_run(30, HEAD, admission.SECURITY, 'pull_request', 'quality/hp-95',
+                                        admission.SECURITY_JOBS | {'candidate / Verify CodeQL candidate'})
+        self.add_attempt(self.pr_security, admission.SECURITY_CALL)
         self.security = self.add_run(40, SOURCE, admission.SECURITY, 'push', 'develop', admission.SECURITY_JOBS)
         self.native = {'id': 100, 'name': 'CodeQL', 'app': {'id': 57789, 'slug': 'github-advanced-security'},
                        'head_sha': HEAD, 'status': 'completed', 'conclusion': 'success',
@@ -137,11 +139,19 @@ class AdmissionTests(unittest.TestCase):
             lambda r: r['referenced_workflows'][0].update(path='unrelated/validate.yml@' + CANDIDATE),
             lambda r: r['referenced_workflows'][0].update(sha=HEAD),
         ]
-        for index, mutate in enumerate(mutations):
-            api = FakeGitHub()
-            mutate(api.rows['actions/runs/20/attempts/1'])
-            with self.subTest(mutation=index), self.assertRaises(admission.Blocked):
-                api.verify()
+        for run in (20, 30):
+            for index, mutate in enumerate(mutations):
+                api = FakeGitHub()
+                mutate(api.rows[f'actions/runs/{run}/attempts/1'])
+                with self.subTest(run=run, mutation=index), self.assertRaises(admission.Blocked):
+                    api.verify()
+
+    def test_same_head_and_matching_associations_cannot_mix_two_test_merges(self):
+        api = FakeGitHub()
+        ref = api.rows['actions/runs/30/attempts/1']['referenced_workflows'][0]
+        ref.update(sha='9' * 40, path=ref['path'].replace(CANDIDATE, '9' * 40))
+        with self.assertRaises(admission.Blocked):
+            api.verify()
 
     def test_same_head_success_for_stale_base_never_substitutes_for_current_pr_comparison(self):
         for name in ('pr_validation', 'pr_security', 'native'):
