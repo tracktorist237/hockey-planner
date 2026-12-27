@@ -1,6 +1,7 @@
 # HP-73 full-stack browser gate
 
-Requires Node 20+, .NET 10 SDK, Python 3, Docker and the paired backend branch
+Requires Node 20.19+ on the 20.x line or Node 22.12+ for CommonJS loading of ESM dependencies,
+.NET 10 SDK, Python 3, Docker and the paired backend branch
 with `tests/HockeyPlanner.Backend.E2EHost`. No staging/production URL is accepted.
 
 ```powershell
