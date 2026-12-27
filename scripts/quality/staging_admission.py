@@ -125,6 +125,7 @@ def current_branch(api, expected):
     checks = branch['protection']['required_status_checks']
     require(checks['enforcement_level'] == 'everyone')
     require({'context': 'validation / Frontend quality gate', 'app_id': 15368} in checks['checks'])
+    return checks['checks']
 
 
 def review_record(body, head):
@@ -139,7 +140,8 @@ def review_record(body, head):
     require(match is not None and match[1] == head)
 
 
-def merged_pr(api, expected, event):
+def merged_identity(api, expected, event):
+    """Verify the actual GitHub merge independently of mutable PR description text."""
     commit = api.get('commits/' + expected)
     require(commit['sha'] == expected)
     require(commit['commit']['verification']['verified'] is True)
@@ -162,10 +164,15 @@ def merged_pr(api, expected, event):
     # push cannot supply this exact ancestry from the authenticated merged PR.
     require([parent['sha'] for parent in commit['parents']] == [event['before'], head])
     require(pr['base']['sha'] == event['before'])
+    timestamp(pr['merged_at'])
+    return pr, commit
+
+
+def merged_pr(api, expected, event):
+    pr, commit = merged_identity(api, expected, event)
     # Existing separate-session review handoff, never a new human approval.
     # Exactly one record; stale/ambiguous/pending records fail closed.
-    review_record(pr.get('body'), head)
-    timestamp(pr['merged_at'])
+    review_record(pr.get('body'), pr['head']['sha'])
     return pr, commit
 
 
@@ -182,13 +189,17 @@ def merge_tree(commit, expected, pr):
 
 
 def workflow_merge(api, pr, selected, workflow, called):
+    return attempt_merge(api, pr, selected, workflow, called, timestamp(pr['merged_at']))
+
+
+def attempt_merge(api, pr, selected, workflow, called, before):
     """Look up the selected attempt's local reusable workflow, never the live PR ref."""
     run_id, attempt = selected['id'], selected['run_attempt']
     run = api.get(f'actions/runs/{run_id}/attempts/{attempt}')
     run_identity(run, pr['head']['sha'], workflow, 'pull_request', pr['head']['ref'])
     require(run['id'] == run_id and run['run_attempt'] == attempt)
     require(run['status'] == 'completed' and run['conclusion'] == 'success')
-    require(timestamp(run['updated_at']) <= timestamp(pr['merged_at']))
+    require(timestamp(run['updated_at']) <= before)
     refs = run.get('referenced_workflows')
     require(isinstance(refs, list) and len(refs) == 1 and isinstance(refs[0], dict))
     candidate = sha(refs[0].get('sha'))

@@ -140,14 +140,17 @@ release. Never infer current VPS readiness from a previous successful run.
 4. Separately authorize human merge, frontend workflow activation and its trigger
    sequence. The workflow accepts only develop pushes; enabling it must not be
    assumed to replay a push received while disabled. No dispatch route is added.
-   A missing variable fails closed, so an initial eligible run can fail without
-   SSH; after the actual merged SHA is known, the owner can approve that SHA and
-   rerun the eligible run. Do not invent an alternate deployment route.
+   The initial attempt can have an empty or stale variable. The `activation`
+   job then fails before either request for protected environment access.
+   Check its summary and confirm deploy was skipped. If SSH could have
+   started, first reconcile the outcome under the recovery rules below.
 5. Set repository variable `HP93_APPROVED_HEAD` to the full 40-character **actual
-   develop source SHA used by the run**, then start/rerun that exact eligible run.
+   develop source SHA used by the run** after confirming it is still the
+   current reviewed tip. For a failed preflight, select **Re-run failed jobs**
+   on that exact run. Do not approve an old or superseded commit.
    The PR head or synthetic PR merge SHA may differ from the final merge/squash
    commit. Do not depend on changing a variable while a job is already waiting.
-6. Observe: successful validation → deploy environment approval/protection →
+6. Observe successful validation → credential-free SHA check → deploy environment approval/protection →
    first-step exact-SHA check → pinned checkout/setup → SSH helper SHA recheck →
    shared-lock/barrier deployment → successful deploy → smoke environment
    protection/approval as requested by GitHub → HP-75 verification of that same

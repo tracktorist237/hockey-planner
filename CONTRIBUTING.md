@@ -131,7 +131,8 @@ rules. These docs and the template do not enable GitHub protection themselves.
 PR validation uses `pull_request`, read-only contents permissions, no staging
 environment and no staging secrets. Never introduce `pull_request_target` to
 execute untrusted code with privileged credentials. Task branch pushes do not
-deploy. Develop pushes run validation -> deploy (`needs: validation`) -> HP-75
+deploy. Develop pushes run validation -> credential-free activation check
+-> deploy (requires both validation and activation) -> HP-75
 smoke (`needs: deploy`), with protected `staging-smoke` diagnostics secrets.
 Both prerequisites must succeed; do not bypass them with `always()`.
 

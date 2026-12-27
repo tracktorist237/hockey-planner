@@ -14,8 +14,42 @@ concurrency:
 jobs:
   validation:
     uses: ./.github/workflows/validate.yml
-  deploy:
+  # A repository variable can still be empty in the attempt queued by the merge.
+  # Do not request protected environment approval for an attempt that cannot run.
+  activation:
+    name: Check staging authorization before requesting approval
     needs: validation
+    if: github.event_name == 'push' && github.ref == 'refs/heads/develop' && github.repository == 'tracktorist237/hockey-planner'
+    runs-on: ubuntu-latest
+    permissions: {}
+    timeout-minutes: 2
+    steps:
+      - name: Check the exact operator-approved revision without credentials
+        shell: bash
+        env:
+          EXPECTED_SHA: ${{ github.sha }}
+          HP93_APPROVED_HEAD: ${{ vars.HP93_APPROVED_HEAD }}
+          HP95_STAGING_AUTODEPLOY: ${{ vars.HP95_STAGING_AUTODEPLOY }}
+        run: |
+          set -euo pipefail
+          if [[ -n "${HP95_STAGING_AUTODEPLOY:-}" ]]; then
+            echo '::error::Conflicting delivery modes. Automatic staging is disabled.'
+            exit 1
+          fi
+          [[ "$EXPECTED_SHA" =~ ^[0-9a-f]{40}$ && "$EXPECTED_SHA" != 0000000000000000000000000000000000000000 ]]
+          if [[ "${HP93_APPROVED_HEAD:-}" != "$EXPECTED_SHA" ]]; then
+            {
+              echo '### Staging is awaiting authorization'
+              echo 'No staging environment or SSH access was requested.'
+              printf 'Confirm that `%s` is still the reviewed merge at the tip of `develop`.\n\n' "$EXPECTED_SHA"
+              echo 'After [operator checks](https://github.com/tracktorist237/hockey-planner/blob/develop/docs/quality-frontend-staging-lock.md), set [HP93_APPROVED_HEAD](https://github.com/tracktorist237/hockey-planner/settings/variables/actions) to that SHA and select **Re-run failed jobs** on this run.'
+              echo 'Do not retry a stale revision or an uncertain deployment.'
+            } >> "$GITHUB_STEP_SUMMARY"
+            echo '::error::This attempt lacks exact staging authorization. See the run summary.'
+            exit 1
+          fi
+  deploy:
+    needs: [validation, activation]
     if: github.event_name == 'push' && github.ref == 'refs/heads/develop' && github.repository == 'tracktorist237/hockey-planner'
     runs-on: ubuntu-latest
     environment: staging-smoke

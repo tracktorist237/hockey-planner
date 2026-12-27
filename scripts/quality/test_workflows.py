@@ -18,10 +18,18 @@ def verify(staging, validation):
     assert staging.get('on', staging.get(True)) == {'push': {'branches': ['develop']}}
     assert staging['permissions'] == {'contents': 'read'}
     assert staging['concurrency'] == {'group': 'frontend-staging', 'cancel-in-progress': False}
-    assert set(staging['jobs']) == {'validation', 'deploy', 'smoke'}
+    assert set(staging['jobs']) == {'validation', 'activation', 'deploy', 'smoke'}
     assert staging['jobs']['validation'] == {'uses': './.github/workflows/validate.yml'}
+    activation = staging['jobs']['activation']
+    assert set(activation) == {'name', 'needs', 'if', 'runs-on', 'permissions', 'timeout-minutes', 'steps'}
+    assert activation['needs'] == 'validation' and activation['if'] == GUARD
+    assert activation['permissions'] == {} and activation['runs-on'] == 'ubuntu-latest'
+    assert activation['timeout-minutes'] == 2 and len(activation['steps']) == 1
+    preflight = activation['steps'][0]
+    assert set(preflight) == {'name', 'env', 'shell', 'run'} and preflight['shell'] == 'bash'
+    assert 'secrets.' not in str(activation) and '${{' not in preflight['run']
     deploy, smoke = [staging['jobs'][key] for key in ('deploy', 'smoke')]
-    assert deploy['needs'] == 'validation' and deploy['if'] == GUARD
+    assert deploy['needs'] == ['validation', 'activation'] and deploy['if'] == GUARD
     assert 'staging_admission.py' not in str(staging) and 'github.token' not in str(staging)
     assert deploy['environment'] == smoke['environment'] == 'staging-smoke'
     assert smoke['needs'] == 'deploy' and smoke['if'] == GUARD
@@ -47,6 +55,7 @@ def verify(staging, validation):
     assert gate['env'] == {'EXPECTED_SHA': '${{ github.sha }}',
                            'HP93_APPROVED_HEAD': '${{ vars.HP93_APPROVED_HEAD }}',
                            'HP95_STAGING_AUTODEPLOY': '${{ vars.HP95_STAGING_AUTODEPLOY }}'}
+    assert preflight['env'] == gate['env']
     assert command['run'] == 'python scripts/quality/deploy_frontend_ssh.py --expected-sha "$EXPECTED_SHA"'
     assert command['env'] == {**gate['env'],
         **{key: '${{ secrets.' + key + ' }}' for key in ('VPS_HOST', 'VPS_USER', 'VPS_SSH_KEY', 'STAGING_KNOWN_HOSTS')}}
@@ -90,6 +99,35 @@ def verify(staging, validation):
 
 
 class WorkflowGateTests(unittest.TestCase):
+    def test_preflight_stops_before_environment_and_prints_only_public_context(self):
+        import tempfile
+        job = load('deploy-staging-vps.yml')['jobs']['activation']
+        expected = 'a' * 40
+        for source, approved, switch, ok in (
+                (expected, expected, '', True), (expected, None, '', False),
+                (expected, '', '', False), (expected, 'b' * 40, '', False),
+                (expected, expected.upper(), '', False), (expected, expected + '\n', '', False),
+                (expected, 'PRIVATE_VALUE', '', False), (expected, expected, 'PRIVATE_SWITCH', False),
+                ('', '', '', False), ('0' * 40, '0' * 40, '', False),
+                ('PRIVATE_SOURCE', 'PRIVATE_SOURCE', '', False)):
+            with self.subTest(source=source, approved=approved, switch=switch), tempfile.TemporaryDirectory() as d:
+                summary = Path(d) / 'summary'
+                env = {'EXPECTED_SHA': source, 'HP95_STAGING_AUTODEPLOY': switch,
+                       'GITHUB_STEP_SUMMARY': str(summary)}
+                if approved is not None:
+                    env['HP93_APPROVED_HEAD'] = approved
+                result = subprocess.run(['bash', '-c', job['steps'][0]['run']], env=env,
+                                        text=True, capture_output=True, timeout=5)
+                self.assertEqual(result.returncode == 0, ok)
+                report = summary.read_text() if summary.exists() else ''
+                self.assertNotIn('PRIVATE_', report + result.stderr + result.stdout)
+                if source == expected and not ok and not switch:
+                    self.assertIn(expected, report)
+                    self.assertIn('Re-run failed jobs', report)
+                    self.assertNotIn('b' * 40, report)
+                else:
+                    self.assertFalse(report)
+
     def test_isolated_backend_host_uses_required_sdk_family(self):
         # dotnet resolves global.json from e2e/run.cjs's frontend cwd. Merely
         # installing SDK 10 does not stop a runner selecting preinstalled SDK 11.
@@ -123,6 +161,13 @@ class WorkflowGateTests(unittest.TestCase):
         mutations = (
             lambda w: w['concurrency'].update({'cancel-in-progress': True}),
             lambda w: w['jobs'].update(admission={'environment': 'staging-smoke'}),
+            lambda w: w['jobs']['activation'].update(environment='staging-smoke'),
+            lambda w: w['jobs']['activation'].update(permissions={'actions': 'read'}),
+            lambda w: w['jobs']['activation'].update({'continue-on-error': True}),
+            lambda w: w['jobs']['activation'].update(needs=[]),
+            lambda w: w['jobs']['activation']['steps'][0]['env'].update(HP93_APPROVED_HEAD='${{ github.sha }}'),
+            lambda w: w['jobs']['activation']['steps'].append({'uses': 'actions/checkout@v4'}),
+            lambda w: w['jobs']['deploy'].update(needs='validation'),
             lambda w: w['jobs']['deploy'].update(permissions={'actions': 'write'}),
             lambda w: w['jobs']['deploy'].update(needs=[]),
             lambda w: w['jobs']['deploy'].update({'if': 'always()'}),
