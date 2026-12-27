@@ -33,3 +33,15 @@ insufficient. Production `verify` remains explicitly BLOCKED, even when every
 metadata comparison succeeds. A separately reviewed immutable provenance design is
 required before activation; no status/time/current-PR fallback or new approval
 mechanism is introduced by this fixture or correction.
+
+## PR #30 after human merge, 2026-12-27
+
+`hp95-pr30-merge.json` contains only the fields needed to compare the PR quality
+attempt with the final commit. Sources in the same repository are `pulls/30`,
+`actions/runs/52142041081/attempts/1`, `actions/runs/52142041093`, the native
+check 161233375144 from the head's check runs, and the two `commits/{sha}`
+responses for the tested and published merges. All three PR associations were
+empty at capture. Validation's local reusable workflow identified a distinct
+test merge with the same ordered parents and Git tree as the published merge.
+The security run had no referenced workflows. No field was invented to turn
+this historical case into a delivery authorization.

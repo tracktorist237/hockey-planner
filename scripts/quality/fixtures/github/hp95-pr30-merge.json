@@ -1,0 +1,116 @@
+{
+  "pr": {
+    "id": 6082658032,
+    "number": 30,
+    "merged_at": "2026-12-27T17:15:08Z",
+    "merge_commit_sha": "c309d552eaa7c044a557b82fbb5615c74b8682bf",
+    "head": {
+      "ref": "quality/hp-98-domutils-security",
+      "sha": "bc60d17480318ad2596c0cfd117ea8bbf89d6579",
+      "repo": {
+        "id": 1146646574,
+        "full_name": "tracktorist237/hockey-planner"
+      }
+    },
+    "base": {
+      "ref": "develop",
+      "sha": "f7ac2b9ce3fd5929e16074b6d790b411ba823336",
+      "repo": {
+        "id": 1146646574,
+        "full_name": "tracktorist237/hockey-planner"
+      }
+    }
+  },
+  "quality": {
+    "id": 52142041081,
+    "head_sha": "bc60d17480318ad2596c0cfd117ea8bbf89d6579",
+    "path": ".github/workflows/frontend-pr-checks.yml",
+    "event": "pull_request",
+    "head_branch": "quality/hp-98-domutils-security",
+    "run_attempt": 1,
+    "status": "completed",
+    "conclusion": "success",
+    "updated_at": "2026-12-27T17:08:03Z",
+    "pull_requests": [],
+    "referenced_workflows": [
+      {
+        "path": "tracktorist237/hockey-planner/.github/workflows/validate.yml@b7976b75517ef3de655a708527f45556dc883e7b",
+        "sha": "b7976b75517ef3de655a708527f45556dc883e7b",
+        "ref": "refs/pull/30/merge"
+      }
+    ],
+    "repository": {
+      "id": 1146646574,
+      "full_name": "tracktorist237/hockey-planner"
+    },
+    "head_repository": {
+      "id": 1146646574,
+      "full_name": "tracktorist237/hockey-planner"
+    }
+  },
+  "security": {
+    "id": 52142041093,
+    "head_sha": "bc60d17480318ad2596c0cfd117ea8bbf89d6579",
+    "path": ".github/workflows/security-audit.yml",
+    "event": "pull_request",
+    "head_branch": "quality/hp-98-domutils-security",
+    "run_attempt": 1,
+    "status": "completed",
+    "conclusion": "success",
+    "updated_at": "2026-12-27T17:04:44Z",
+    "pull_requests": [],
+    "referenced_workflows": [],
+    "repository": {
+      "id": 1146646574,
+      "full_name": "tracktorist237/hockey-planner"
+    },
+    "head_repository": {
+      "id": 1146646574,
+      "full_name": "tracktorist237/hockey-planner"
+    }
+  },
+  "native": {
+    "name": "CodeQL",
+    "id": 161233375144,
+    "head_sha": "bc60d17480318ad2596c0cfd117ea8bbf89d6579",
+    "status": "completed",
+    "conclusion": "success",
+    "pull_requests": [],
+    "app": {
+      "id": 57789,
+      "slug": "github-advanced-security"
+    }
+  },
+  "tested": {
+    "sha": "b7976b75517ef3de655a708527f45556dc883e7b",
+    "parents": [
+      {
+        "sha": "f7ac2b9ce3fd5929e16074b6d790b411ba823336"
+      },
+      {
+        "sha": "bc60d17480318ad2596c0cfd117ea8bbf89d6579"
+      }
+    ],
+    "commit": {
+      "tree": {
+        "sha": "b4021b952aaf383e771c7fb9b2dad61f59714813"
+      }
+    }
+  },
+  "merged": {
+    "sha": "c309d552eaa7c044a557b82fbb5615c74b8682bf",
+    "parents": [
+      {
+        "sha": "f7ac2b9ce3fd5929e16074b6d790b411ba823336"
+      },
+      {
+        "sha": "bc60d17480318ad2596c0cfd117ea8bbf89d6579"
+      }
+    ],
+    "commit": {
+      "tree": {
+        "sha": "b4021b952aaf383e771c7fb9b2dad61f59714813"
+      }
+    }
+  }
+}

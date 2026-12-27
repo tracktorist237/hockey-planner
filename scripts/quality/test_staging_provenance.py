@@ -36,10 +36,26 @@ class RecordedGitHub:
         names = admission.QUALITY_JOBS if name == 'quality' else admission.SECURITY_JOBS
         return admission.successful_run(self, self.pr['head']['sha'], run['path'], 'pull_request',
                                         self.pr['head']['ref'], names,
-                                        admission.timestamp(self.data['captured_at']), pr=self.pr)
+                                        admission.timestamp(self.data['captured_at']), pr=self.pr)['id']
 
 
 class ProvenanceTests(unittest.TestCase):
+    def test_real_pr30_has_equal_trees_and_empty_post_merge_associations(self):
+        data = json.loads(FIXTURE.with_name('hp95-pr30-merge.json').read_text(encoding='utf-8'))
+        pr, tested, merged = data['pr'], data['tested'], data['merged']
+        self.assertNotEqual(tested['sha'], merged['sha'])
+        api = RecordedGitHub()
+        rows = {'actions/runs/52142041081/attempts/1': data['quality'], 'commits/' + tested['sha']: tested}
+        api.get = rows.__getitem__
+        admission.compare_candidate(api, pr, merged, data['quality'])
+        for name in ('quality', 'security', 'native'):
+            self.assertEqual(data[name]['pull_requests'], [])
+            with self.subTest(source=name), self.assertRaises(admission.Blocked):
+                admission.pr_association(data[name], pr)
+        tested['parents'][0]['sha'] = '1' * 40
+        with self.assertRaises(admission.Blocked):
+            admission.compare_candidate(api, pr, merged, data['quality'])
+
     def test_recorded_exact_pr_head_base_and_native_metadata_match(self):
         api = RecordedGitHub()
         self.assertEqual(api.check('quality'), 45903910710)

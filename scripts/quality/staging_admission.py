@@ -20,6 +20,7 @@ SWITCH = 'HP95_STAGING_AUTODEPLOY'
 ENABLED = 'protected-develop-merged-pr-v1'
 DEPLOY = '.github/workflows/deploy-staging-vps.yml'
 VALIDATION = '.github/workflows/frontend-pr-checks.yml'
+VALIDATE_CALL = '.github/workflows/validate.yml'
 SECURITY = '.github/workflows/security-audit.yml'
 QUALITY_JOBS = {'validation / Frontend quality gate'}
 SECURITY_JOBS = {'Deterministic dependency audit', 'CodeQL'}
@@ -158,7 +159,42 @@ def merged_pr(api, expected, event):
     # Exactly one record; stale/ambiguous/pending records fail closed.
     review_record(pr.get('body'), head)
     timestamp(pr['merged_at'])
-    return pr
+    return pr, commit
+
+
+def merge_tree(commit, expected, pr):
+    """Only a two-parent merge of the canonical base and head can supply the tree."""
+    base, head = sha(pr['base']['sha']), sha(pr['head']['sha'])
+    require(len({base, head, sha(expected)}) == 3)
+    require(commit.get('sha') == expected)
+    parents = commit.get('parents')
+    require(isinstance(parents, list) and len(parents) == 2)
+    require(all(isinstance(parent, dict) for parent in parents))
+    require([parent.get('sha') for parent in parents] == [base, head])
+    return sha(commit['commit']['tree']['sha'])
+
+
+def workflow_merge(api, pr, selected, workflow, called):
+    """Look up the selected attempt's local reusable workflow, never the live PR ref."""
+    run_id, attempt = selected['id'], selected['run_attempt']
+    run = api.get(f'actions/runs/{run_id}/attempts/{attempt}')
+    run_identity(run, pr['head']['sha'], workflow, 'pull_request', pr['head']['ref'])
+    require(run['id'] == run_id and run['run_attempt'] == attempt)
+    require(run['status'] == 'completed' and run['conclusion'] == 'success')
+    require(timestamp(run['updated_at']) <= timestamp(pr['merged_at']))
+    refs = run.get('referenced_workflows')
+    require(isinstance(refs, list) and len(refs) == 1 and isinstance(refs[0], dict))
+    candidate = sha(refs[0].get('sha'))
+    require(refs[0].get('ref') == f"refs/pull/{pr['number']}/merge")
+    require(refs[0].get('path') == f'{REPOSITORY}/{called}@{candidate}')
+    return candidate
+
+
+def compare_candidate(api, pr, merged, quality):
+    """Compare Git objects. This cannot authenticate a review or authorize staging."""
+    candidate = workflow_merge(api, pr, quality, VALIDATION, VALIDATE_CALL)
+    tested = api.get('commits/' + candidate)
+    require(merge_tree(tested, candidate, pr) == merge_tree(merged, pr['merge_commit_sha'], pr))
 
 
 def run_identity(run, expected, path, event, branch):
@@ -236,14 +272,14 @@ def successful_run(api, expected, path, event, branch, names, before=None, wait=
     jobs = jobs_succeeded(api, run, expected, names, before)
     if path == SECURITY and event == 'pull_request':
         codeql_alerts_succeeded(api, expected, jobs['CodeQL'], before, pr)
-    return run['id']
+    return run
 
 
 def _verify_metadata(expected, env, event, api):
     """Validate all available metadata. Returning diagnostics never admits SSH."""
     context(expected, env, event)
     current_branch(api, expected)
-    pr = merged_pr(api, expected, event)
+    pr, merged = merged_pr(api, expected, event)
     run_id, attempt = int(env['GITHUB_RUN_ID']), int(env['GITHUB_RUN_ATTEMPT'])
     run = api.get(f'actions/runs/{run_id}')
     run_identity(run, expected, DEPLOY, 'push', 'develop')
@@ -255,12 +291,13 @@ def _verify_metadata(expected, env, event, api):
     # Independently reject pre-merge CI bypass, including missing PR security.
     merged_at = timestamp(pr['merged_at'])
     head, branch = pr['head']['sha'], pr['head']['ref']
-    successful_run(api, head, VALIDATION, 'pull_request', branch, QUALITY_JOBS, merged_at, pr=pr)
+    quality = successful_run(api, head, VALIDATION, 'pull_request', branch, QUALITY_JOBS, merged_at, pr=pr)
+    compare_candidate(api, pr, merged, quality)
     successful_run(api, head, SECURITY, 'pull_request', branch, SECURITY_JOBS, merged_at, pr=pr)
     security = successful_run(api, expected, SECURITY, 'push', 'develop', SECURITY_JOBS, wait=True)
     current_branch(api, expected)  # Recheck after the evidence reads/poll.
     return {'sourceSha': expected, 'reviewedHead': head, 'pullRequest': pr['number'],
-            'validationRun': run_id, 'attempt': attempt, 'securityRun': security}
+            'validationRun': run_id, 'attempt': attempt, 'securityRun': security['id']}
 
 
 def verify(expected, env, event, api):

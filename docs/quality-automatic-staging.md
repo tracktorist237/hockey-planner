@@ -16,6 +16,13 @@ demonstrates the limitation. No deployment path accepts the metadata-only helper
 diagnostics as admission. A separately reviewed immutable provenance design remains
 required; owner settings or procedural assertions cannot substitute for it.
 
+The verifier also checks the exact validation attempt's local reusable workflow
+reference. It resolves the tested commit by SHA, checks both ordered parents
+against the merged PR's base and head and compares its Git tree with the actual
+develop merge. The two commit IDs may differ. The PR #30 fixture demonstrates
+this comparison and the independent rejection of empty PR associations.
+This additional check cannot lift the F1 block.
+
 ## Delivery flow and trust boundary
 
 Previously every develop SHA required `HP93_APPROVED_HEAD`, then environment

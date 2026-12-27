@@ -14,6 +14,7 @@ from unittest.mock import patch
 import staging_admission as admission
 
 SOURCE, HEAD, BEFORE = 'a' * 40, 'b' * 40, 'c' * 40
+CANDIDATE, TREE = 'd' * 40, 'e' * 40
 NOW, EARLIER, LATER = '2026-11-01T12:00:00Z', '2026-11-01T11:00:00Z', '2026-11-01T13:00:00Z'
 REPO = {'id': admission.REPOSITORY_ID, 'full_name': admission.REPOSITORY}
 REVIEW = f'Independent-Review: APPROVE {HEAD} https://example.invalid/separate-review'
@@ -38,7 +39,7 @@ class FakeGitHub:
             'branches/develop': {'protected': True, 'commit': {'sha': SOURCE}, 'protection': {
                 'required_status_checks': {'enforcement_level': 'everyone', 'checks': [
                     {'context': 'validation / Frontend quality gate', 'app_id': 15368}]}}},
-            'commits/' + SOURCE: {'sha': SOURCE, 'commit': {'verification': {'verified': True, 'reason': 'valid'}},
+            'commits/' + SOURCE: {'sha': SOURCE, 'commit': {'tree': {'sha': TREE}, 'verification': {'verified': True, 'reason': 'valid'}},
                 'committer': {'login': 'web-flow', 'id': 19864447}, 'parents': [{'sha': BEFORE}, {'sha': HEAD}]},
             'commits/' + SOURCE + '/pulls': [self.pr], 'pulls/95': self.pr,
         }
@@ -47,6 +48,9 @@ class FakeGitHub:
         self.rows['actions/runs/10'] = self.deploy
         self.add_jobs(self.deploy, admission.QUALITY_JOBS)
         self.pr_validation = self.add_run(20, HEAD, admission.VALIDATION, 'pull_request', 'quality/hp-95', admission.QUALITY_JOBS)
+        self.rows['commits/' + CANDIDATE] = {
+            'sha': CANDIDATE, 'commit': {'tree': {'sha': TREE}}, 'parents': [{'sha': BEFORE}, {'sha': HEAD}]}
+        self.add_attempt(self.pr_validation, admission.VALIDATE_CALL)
         self.pr_security = self.add_run(30, HEAD, admission.SECURITY, 'pull_request', 'quality/hp-95', admission.SECURITY_JOBS)
         self.security = self.add_run(40, SOURCE, admission.SECURITY, 'push', 'develop', admission.SECURITY_JOBS)
         self.native = {'id': 100, 'name': 'CodeQL', 'app': {'id': 57789, 'slug': 'github-advanced-security'},
@@ -75,6 +79,13 @@ class FakeGitHub:
         self.add_jobs(run, names)
         return run
 
+    def add_attempt(self, run, path):
+        snapshot = copy.deepcopy(run)
+        snapshot['referenced_workflows'] = [{
+            'path': f'{admission.REPOSITORY}/{path}@{CANDIDATE}',
+            'ref': 'refs/pull/95/merge', 'sha': CANDIDATE}]
+        self.rows[f"actions/runs/{run['id']}/attempts/{run['run_attempt']}"] = snapshot
+
     def get(self, path):
         return self.rows[path]
 
@@ -88,6 +99,50 @@ class FakeGitHub:
 
 
 class AdmissionTests(unittest.TestCase):
+    def test_candidate_and_published_merge_must_have_same_ordered_parents_and_tree(self):
+        mutations = [
+            lambda c: c.update(sha='9' * 40),
+            lambda c: c['parents'].reverse(),
+            lambda c: c['parents'].append({'sha': '9' * 40}),
+            lambda c: c['parents'][0].update(sha='9' * 40),
+            lambda c: c['parents'][1].update(sha='9' * 40),
+            lambda c: c['commit']['tree'].update(sha='9' * 40),
+            lambda c: c['commit']['tree'].update(sha='0' * 40),
+            lambda c: c['commit']['tree'].update(sha='short'),
+            lambda c: c['commit'].pop('tree'),
+        ]
+        for revision in (CANDIDATE, SOURCE):
+            for index, mutate in enumerate(mutations):
+                api = FakeGitHub()
+                mutate(api.rows['commits/' + revision])
+                with self.subTest(revision=revision, mutation=index), self.assertRaises((admission.Blocked, KeyError)):
+                    api.verify()
+
+    def test_workflow_attempt_must_identify_exact_merge(self):
+        mutations = [
+            lambda r: r.update(id=100),
+            lambda r: r.update(run_attempt=2),
+            lambda r: r.update(head_sha=BEFORE),
+            lambda r: r.update(event='push'),
+            lambda r: r.update(path=admission.DEPLOY),
+            lambda r: r.update(conclusion='skipped'),
+            lambda r: r.update(status='in_progress'),
+            lambda r: r.update(updated_at=LATER),
+            lambda r: r['head_repository'].update(id=123),
+            lambda r: r.pop('referenced_workflows'),
+            lambda r: r.update(referenced_workflows=[]),
+            lambda r: r['referenced_workflows'].append({}),
+            lambda r: r['referenced_workflows'][0].update(ref='refs/pull/96/merge'),
+            lambda r: r['referenced_workflows'][0].update(ref='refs/heads/develop'),
+            lambda r: r['referenced_workflows'][0].update(path='unrelated/validate.yml@' + CANDIDATE),
+            lambda r: r['referenced_workflows'][0].update(sha=HEAD),
+        ]
+        for index, mutate in enumerate(mutations):
+            api = FakeGitHub()
+            mutate(api.rows['actions/runs/20/attempts/1'])
+            with self.subTest(mutation=index), self.assertRaises(admission.Blocked):
+                api.verify()
+
     def test_same_head_success_for_stale_base_never_substitutes_for_current_pr_comparison(self):
         for name in ('pr_validation', 'pr_security', 'native'):
             api = FakeGitHub()
@@ -159,7 +214,8 @@ class AdmissionTests(unittest.TestCase):
 
     def test_every_required_ci_job_rejects_absent_pending_skipped_cancelled_failed_and_wrong_sha(self):
         fixture = FakeGitHub()
-        paths = [key for key in fixture.rows if '/attempts/' in key]
+        paths = [key for key in fixture.rows if '/attempts/' in key and key.endswith('/jobs')]
+        self.assertEqual(len(paths), 4)
         for path in paths:
             for index in range(len(fixture.rows[path])):
                 mutations = [lambda rows, i=index: rows.pop(i), lambda rows, i=index: rows.append(copy.deepcopy(rows[i]))]
