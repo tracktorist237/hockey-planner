@@ -7,7 +7,6 @@ import subprocess
 import sys
 import tempfile
 import time
-from staging_admission import admit
 
 HELPER = Path(__file__).resolve().parents[1] / 'staging' / 'deploy_frontend.py'
 SECRETS = ('VPS_HOST', 'VPS_USER', 'VPS_SSH_KEY', 'STAGING_KNOWN_HOSTS')
@@ -32,11 +31,12 @@ def arguments(host, user, key, known_hosts, expected):
 
 
 def deliver(expected):
-    # Repeat live admission immediately before reading connection credentials.
-    # A forged receipt/environment SHA is never treated as approval.
-    if sys.platform != 'linux':
-        raise ValueError('Linux runner required')
-    admit(expected)
+    # HP-93 remains the only live mode. A configured HP-95 switch is a
+    # conflict, never permission to fall back to manual delivery.
+    if (sys.platform != 'linux' or os.environ.get('HP95_STAGING_AUTODEPLOY') or
+            not re.fullmatch('[0-9a-f]{40}', expected) or expected == '0' * 40 or
+            os.environ.get('GITHUB_SHA') != expected or os.environ.get('HP93_APPROVED_HEAD') != expected):
+        raise ValueError('Operator activation not approved')
     values = {name: os.environ[name] for name in SECRETS}
     if not all(values.values()):
         raise ValueError('Missing connection prerequisite')

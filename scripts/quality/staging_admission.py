@@ -59,7 +59,13 @@ def owner(user):
 
 
 def timestamp(value):
-    return datetime.fromisoformat(value.replace('Z', '+00:00'))
+    require(isinstance(value, str))
+    try:
+        parsed = datetime.fromisoformat(value.replace('Z', '+00:00'))
+    except ValueError:
+        raise Blocked('Invalid evidence timestamp') from None
+    require(parsed.tzinfo is not None)
+    return parsed
 
 
 class GitHub:
@@ -223,7 +229,15 @@ def pr_association(evidence, pr):
 
 
 def jobs_succeeded(api, run, expected, names, before=None):
-    jobs = api.collection(f"actions/runs/{run['id']}/attempts/{run['run_attempt']}/jobs", 'jobs')
+    attempt = run['run_attempt']
+    require(type(attempt) is int and attempt > 0)
+    path = f"actions/runs/{run['id']}/attempts/{attempt}"
+    start = timestamp(run.get('run_started_at'))
+    if attempt > 1:
+        snapshot = api.get(path)
+        require(snapshot['id'] == run['id'] and snapshot['head_sha'] == expected)
+        require(snapshot['run_attempt'] == attempt and timestamp(snapshot.get('run_started_at')) == start)
+    jobs = api.collection(path + '/jobs', 'jobs')
     accepted = {}
     for name in names:
         matches = [job for job in jobs if job['name'] == name]
@@ -231,8 +245,17 @@ def jobs_succeeded(api, run, expected, names, before=None):
         job = matches[0]
         require(job['run_id'] == run['id'] and job['head_sha'] == expected)
         require(job['status'] == 'completed' and job['conclusion'] == 'success')
+        # A partial rerun can copy a prior success with a new job ID AND
+        # attempt number. GitHub preserves its original execution interval.
+        require(type(job.get('run_attempt')) is int and job['run_attempt'] == attempt)
+        started, completed = timestamp(job.get('started_at')), timestamp(job.get('completed_at'))
+        require(start <= started <= completed)
+        if attempt > 1:
+            require(start < started)  # Same-second retry boundaries are ambiguous.
+        if run['status'] == 'completed':
+            require(completed <= timestamp(run.get('updated_at')))
         if before is not None:
-            require(timestamp(job['completed_at']) <= before)
+            require(completed <= before)
         accepted[name] = job
     return accepted
 
@@ -321,8 +344,7 @@ def admit(expected, *, wait_seconds=0):
     event = json.loads(Path(env['GITHUB_EVENT_PATH']).read_text(encoding='utf-8'))
     # Context/activation checks must happen before token use or network access.
     context(expected, env, event)
-    # The transport repeats this check with step-scoped credentials present.
-    # Git needs none of them; do not inherit those values into a child process.
+    # Keep the diagnostic subprocess independent of any caller credentials.
     git_environment = {name: env[name] for name in env if name not in (
         'GH_TOKEN', 'GITHUB_TOKEN', 'VPS_HOST', 'VPS_USER', 'VPS_SSH_KEY',
         'STAGING_KNOWN_HOSTS', 'STAGING_DIAGNOSTIC_HOST', 'STAGING_DIAGNOSTIC_KEY',

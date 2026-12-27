@@ -1,11 +1,10 @@
 # HP-93 frontend staging admission and recovery
 
-HP-93 was deployed and smoke-validated in
-[run 41671065524, attempt 2](https://github.com/tracktorist237/hockey-planner/actions/runs/41671065524).
-HP-95 supersedes the historical admission/activation instructions in this document
-with the disabled-by-default [automatic staging policy](quality-automatic-staging.md).
-The shared protocol, operator prerequisites and exceptional recovery below remain
-mandatory. No new VPS inspection or mutation is implied by this update.
+The [manual staging run after PR #30](https://github.com/tracktorist237/hockey-planner/actions/runs/52143483529/attempts/2)
+completed deploy and HP-75. This is historical evidence for that SHA only.
+[HP-95 diagnostics](quality-automatic-staging.md) do not authorize deployment.
+Leave `HP95_STAGING_AUTODEPLOY` unset. A nonempty value blocks the manual
+workflow before checkout and again before the transport reads credentials.
 
 ## Shared protocol and compatibility
 
@@ -51,12 +50,13 @@ its environment secrets available. Environment approval happens **before** the
 deploy job's first step, not after the SHA check. See
 [GitHub environment semantics](https://docs.github.com/en/actions/reference/workflows-and-actions/deployments-and-environments).
 
-HP-95's secret-free admission verifies protected develop, the owner's merged PR,
-review record and immutable validation/security evidence. It is repeated before
-secret binding and inside the transport. The revocable activation switch is
-disabled by default. `HP93_APPROVED_HEAD` is no longer accepted by this helper.
-Environment configuration is a separately authorized one-time owner operation;
-see the linked HP-95 runbook. Only the final transport step binds SSH secrets.
+The first deploy step has no secret bindings and requires the operator-controlled
+repository variable `HP93_APPROVED_HEAD` to equal the exact develop source SHA.
+Only after that succeeds can checkout/setup and the SSH step run; only the SSH
+step binds connection secrets to its process environment. Environment approval
+alone cannot authorize a different SHA. The runner helper repeats the SHA check
+before reading connection credentials. This implementation does not set that
+variable, configure environment protections or read/change existing secrets.
 
 The runner checks out that exact SHA and streams the standalone Python supervisor
 over pinned SSH. Bootstrap uses `/usr/bin/python3 -I -B`, reads a bounded code
@@ -120,15 +120,11 @@ lock is held. If filesystem durability itself is unavailable, admission and
 recovery must remain an operator decision; no program can promise persistence
 after storage failure.
 
-## Historical HP-93 first-release instructions — superseded by HP-95
+## Staging release with manual approval
 
-The following section records the old first-release procedure only. It is not
-an instruction for the HP-95 workflow. Use the linked HP-95 owner cutover instead.
-
-The owner reports that both legacy staging deployment workflows are disabled,
-`HP93_APPROVED_HEAD` is absent and the host pin exists only in `staging-smoke`.
-These are supplied settings facts, not proof of VPS readiness. This PR update
-does not enable either workflow or perform any deployment.
+Keep the existing `staging-smoke` environment protection for both deploy and
+smoke. Keep the backend writer disabled. Verify the prerequisites for each
+release. Never infer current VPS readiness from a previous successful run.
 
 1. Obtain green mandatory quality/security CI and a new independent review for
    the final PR head before human merge. The approval of the previous head does
@@ -164,9 +160,7 @@ does not enable either workflow or perform any deployment.
    After completion the owner should clear the one-release SHA authorization to
    prevent reusing it in a later rerun; this task changes no settings.
 
-## Historical HP-93 future design — implemented separately by HP-95
-
-The following original design context is superseded by the HP-95 runbook.
+## Future continuous staging — design only
 
 A successful first smoke does not enable unattended staging. Every new develop
 SHA still requires `HP93_APPROVED_HEAD`, and `staging-smoke` still has its existing
@@ -184,9 +178,9 @@ recovery. Backend HP-92 activation is a separate dependency, never implicit in a
 frontend smoke. Implement/test that agreed policy in a separate scoped change;
 this PR neither chooses an automatic approval mechanism nor activates a conveyor.
 
-## Operator activation prerequisites — reverify before cutover
+## Operator prerequisites to verify before release
 
-Before activating automatic staging, the owner must independently confirm:
+Before approving a develop SHA, the owner must independently confirm:
 
 1. Existing protected lock directory, stable lock inode, owners, modes, ancestor
    protection, local filesystem flock/fsync semantics and no competing lock paths.
@@ -206,8 +200,8 @@ Before activating automatic staging, the owner must independently confirm:
    HP-92's separate runtime/container/Init/image-delivery prerequisites still apply.
 
 No automatic provisioning, permission repair, lock replacement, container identity
-reconciliation or environment/secret configuration is provided. The HP-95 switch
-asserts owner verification; it is not host proof generated by this code.
+reconciliation or environment/secret configuration is provided. Setting the SHA
+variable is authorization following these checks, not proof generated by this code.
 
 ## Exceptional recovery — separate operator authorization
 

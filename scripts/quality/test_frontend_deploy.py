@@ -57,15 +57,21 @@ class TransportTests(unittest.TestCase):
         self.assertIn(b'BLOCKED', result.stderr)
         self.assertNotIn(b'Traceback', result.stderr)
 
-    def test_transport_rechecks_admission_before_reading_any_connection_secret(self):
+    def test_transport_requires_manual_approval_before_reading_any_connection_secret(self):
         module = load(TRANSPORT, 'transport')
-        with patch.object(module.sys, 'platform', 'linux'), \
-                patch.object(module, 'admit', side_effect=ValueError('blocked admission')) as admit, \
-                patch.dict(os.environ, {'HP93_APPROVED_HEAD': SHA}, clear=True), \
-                patch.object(module.subprocess, 'Popen') as connect:
-            with self.assertRaisesRegex(ValueError, 'blocked admission'):
-                module.deliver(SHA)
-            admit.assert_called_once_with(SHA)
+        with patch.object(module.sys, 'platform', 'linux'), patch.object(module.subprocess, 'Popen') as connect:
+            for expected, approved, source, switch in (
+                    (SHA, '', SHA, ''), (SHA, 'b' * 40, SHA, ''), (SHA, SHA, 'b' * 40, ''),
+                    ('develop', 'develop', 'develop', ''), ('0' * 40, '0' * 40, '0' * 40, ''),
+                    (SHA, SHA, SHA, 'protected-develop-merged-pr-v1'), (SHA, SHA, SHA, 'false')):
+                env = {'HP93_APPROVED_HEAD': approved, 'GITHUB_SHA': source, 'HP95_STAGING_AUTODEPLOY': switch}
+                with self.subTest(env=env), patch.dict(os.environ, env, clear=True):
+                    with self.assertRaisesRegex(ValueError, 'Operator activation not approved'):
+                        module.deliver(expected)
+            # Only the approved push may reach the credential lookup.
+            with patch.dict(os.environ, {'HP93_APPROVED_HEAD': SHA, 'GITHUB_SHA': SHA}, clear=True):
+                with self.assertRaisesRegex(KeyError, 'VPS_HOST'):
+                    module.deliver(SHA)
             connect.assert_not_called()
 
 

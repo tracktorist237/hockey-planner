@@ -8,8 +8,6 @@ import yaml
 
 ROOT = Path(__file__).resolve().parents[2]
 GUARD = "github.event_name == 'push' && github.ref == 'refs/heads/develop' && github.repository == 'tracktorist237/hockey-planner'"
-ACTIVE = GUARD + " && vars.HP95_STAGING_AUTODEPLOY == 'protected-develop-merged-pr-v1'"
-READS = {'contents': 'read', 'actions': 'read', 'checks': 'read', 'pull-requests': 'read'}
 
 
 def load(name):
@@ -20,32 +18,37 @@ def verify(staging, validation):
     assert staging.get('on', staging.get(True)) == {'push': {'branches': ['develop']}}
     assert staging['permissions'] == {'contents': 'read'}
     assert staging['concurrency'] == {'group': 'frontend-staging', 'cancel-in-progress': False}
-    assert set(staging['jobs']) == {'validation', 'admission', 'deploy', 'smoke'}
+    assert set(staging['jobs']) == {'validation', 'deploy', 'smoke'}
     assert staging['jobs']['validation'] == {'uses': './.github/workflows/validate.yml'}
-    admission, deploy, smoke = [staging['jobs'][key] for key in ('admission', 'deploy', 'smoke')]
-    assert admission['needs'] == 'validation' and admission['if'] == ACTIVE
-    assert 'environment' not in admission and 'secrets.' not in str(admission)
-    assert admission['permissions'] == deploy['permissions'] == READS
-    assert admission['steps'][-1]['run'] == 'python scripts/quality/staging_admission.py --wait'
-    assert deploy['needs'] == ['validation', 'admission'] and deploy['if'] == ACTIVE
+    deploy, smoke = [staging['jobs'][key] for key in ('deploy', 'smoke')]
+    assert deploy['needs'] == 'validation' and deploy['if'] == GUARD
+    assert 'staging_admission.py' not in str(staging) and 'github.token' not in str(staging)
     assert deploy['environment'] == smoke['environment'] == 'staging-smoke'
     assert smoke['needs'] == 'deploy' and smoke['if'] == GUARD
-    assert 'HP93_APPROVED_HEAD' not in str(staging)
-    for job in (admission, deploy, smoke):
+    for job in (deploy, smoke):
+        assert 'permissions' not in job
         assert not job.get('continue-on-error', False)
         for step in job['steps']:
             if not step.get('uses', '').startswith('actions/upload-artifact'):
                 assert 'if' not in step and not step.get('continue-on-error', False)
         checkout = next(step for step in job['steps'] if step.get('uses', '').startswith('actions/checkout'))
         assert checkout['with'] == {'ref': '${{ github.sha }}', 'persist-credentials': False}
-    # Repeat before secret binding and again inside the transport, with no receipt bypass.
+    # HP-93 gate runs before checkout. The transport repeats it before reading secrets.
     steps = deploy['steps']
-    gate, command = steps[-2:]
-    assert gate['run'] == 'python scripts/quality/staging_admission.py --check'
-    assert gate['env'] == admission['steps'][-1]['env'] == {
-        'GH_TOKEN': '${{ github.token }}', 'HP95_STAGING_AUTODEPLOY': '${{ vars.HP95_STAGING_AUTODEPLOY }}'}
+    assert len(steps) == 4 and steps[1]['uses'] == 'actions/checkout@v4'
+    assert steps[2]['uses'] == 'actions/setup-python@v5'
+    gate, command = steps[0], steps[-1]
+    assert gate['shell'] == 'bash'
+    assert gate['run'].splitlines() == [
+        'set -euo pipefail',
+        'test -z "$HP95_STAGING_AUTODEPLOY"',
+        '[[ "$EXPECTED_SHA" =~ ^[0-9a-f]{40}$ && "$EXPECTED_SHA" != ' + '0' * 40 + ' ]]',
+        'test "$HP93_APPROVED_HEAD" = "$EXPECTED_SHA"']
+    assert gate['env'] == {'EXPECTED_SHA': '${{ github.sha }}',
+                           'HP93_APPROVED_HEAD': '${{ vars.HP93_APPROVED_HEAD }}',
+                           'HP95_STAGING_AUTODEPLOY': '${{ vars.HP95_STAGING_AUTODEPLOY }}'}
     assert command['run'] == 'python scripts/quality/deploy_frontend_ssh.py --expected-sha "$EXPECTED_SHA"'
-    assert command['env'] == {**gate['env'], 'EXPECTED_SHA': '${{ github.sha }}',
+    assert command['env'] == {**gate['env'],
         **{key: '${{ secrets.' + key + ' }}' for key in ('VPS_HOST', 'VPS_USER', 'VPS_SSH_KEY', 'STAGING_KNOWN_HOSTS')}}
     assert 'secrets.' not in str({key: value for key, value in deploy.items() if key != 'steps'})
     assert all('secrets.' not in str(step) for step in steps[:-1])
@@ -99,14 +102,29 @@ class WorkflowGateTests(unittest.TestCase):
             self.assertIsInstance(yaml.safe_load(path.read_text(encoding='utf-8')), dict)
         verify(load('deploy-staging-vps.yml'), load('validate.yml'))
 
+    def test_only_exact_manual_approval_passes_the_actual_shell_gate(self):
+        script = load('deploy-staging-vps.yml')['jobs']['deploy']['steps'][0]['run']
+        sha = 'a' * 40
+        for expected, approved, switch, allowed in (
+                (sha, sha, '', True), (sha, None, '', False), (sha, '', '', False), (sha, 'b' * 40, '', False),
+                (sha, sha + '\n', '', False), ('', '', '', False), ('develop', 'develop', '', False),
+                ('0' * 40, '0' * 40, '', False), (sha, sha, 'protected-develop-merged-pr-v1', False),
+                (sha, sha, 'false', False)):
+            with self.subTest(expected=expected, approved=approved, switch=switch):
+                env = {'EXPECTED_SHA': expected, 'HP95_STAGING_AUTODEPLOY': switch}
+                if approved is not None:
+                    env['HP93_APPROVED_HEAD'] = approved
+                result = subprocess.run(['bash', '-c', script], timeout=10, capture_output=True, env=env)
+                self.assertEqual(result.returncode == 0, allowed)
+                self.assertEqual(result.stdout, b'')
+
     def test_gate_and_secret_order_mutations_are_detected(self):
         original, validation = load('deploy-staging-vps.yml'), load('validate.yml')
         mutations = (
             lambda w: w['concurrency'].update({'cancel-in-progress': True}),
-            lambda w: w['jobs']['admission'].update(environment='staging-smoke'),
-            lambda w: w['jobs']['admission'].update(needs=[]),
-            lambda w: w['jobs']['admission'].update({'if': 'always()'}),
-            lambda w: w['jobs']['deploy'].update(needs='validation'),
+            lambda w: w['jobs'].update(admission={'environment': 'staging-smoke'}),
+            lambda w: w['jobs']['deploy'].update(permissions={'actions': 'write'}),
+            lambda w: w['jobs']['deploy'].update(needs=[]),
             lambda w: w['jobs']['deploy'].update({'if': 'always()'}),
             lambda w: w['jobs']['deploy'].pop('environment'),
             lambda w: w['jobs']['deploy'].update(environment='unprotected'),
@@ -114,9 +132,13 @@ class WorkflowGateTests(unittest.TestCase):
             lambda w: w['jobs']['deploy'].update(env={'PIN': '${{ secrets.STAGING_KNOWN_HOSTS }}'}),
             lambda w: w['jobs']['deploy']['steps'][0].update(env={'PIN': '${{ secrets.STAGING_KNOWN_HOSTS }}'}),
             lambda w: w['jobs']['deploy']['steps'][-2].update({'if': 'always()'}),
-            lambda w: w['jobs']['deploy']['steps'][-2]['env'].update(HP95_STAGING_AUTODEPLOY='${{ github.sha }}'),
+            lambda w: w['jobs']['deploy']['steps'][0].update(run='true'),
+            lambda w: w['jobs']['deploy']['steps'][0]['env'].update(HP95_STAGING_AUTODEPLOY=''),
+            lambda w: w['jobs']['deploy']['steps'][0]['env'].update(HP93_APPROVED_HEAD='${{ github.sha }}'),
+            lambda w: w['jobs']['deploy']['steps'][-1]['env'].update(HP93_APPROVED_HEAD='${{ github.sha }}'),
+            lambda w: w['jobs']['deploy']['steps'][-1]['env'].pop('HP95_STAGING_AUTODEPLOY'),
             lambda w: w['jobs']['deploy']['steps'].insert(0, w['jobs']['deploy']['steps'].pop()),
-            lambda w: w['jobs']['deploy']['steps'][0]['with'].update(ref='develop'),
+            lambda w: w['jobs']['deploy']['steps'][1]['with'].update(ref='develop'),
             lambda w: w['jobs']['smoke'].update(needs='validation'),
             lambda w: w['jobs']['smoke'].update({'if': 'always()'}),
             lambda w: w['jobs']['smoke'].update({'continue-on-error': True}),

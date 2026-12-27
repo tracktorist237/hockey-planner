@@ -62,7 +62,7 @@ class FakeGitHub:
 
     def run(self, number, expected, path, event, branch):
         return {'id': number, 'head_sha': expected, 'path': path, 'event': event, 'head_branch': branch,
-                'repository': REPO.copy(), 'head_repository': REPO.copy(), 'run_attempt': 1,
+                'repository': REPO.copy(), 'head_repository': REPO.copy(), 'run_attempt': 1, 'run_started_at': EARLIER,
                 'status': 'completed', 'conclusion': 'success', 'updated_at': EARLIER,
                 'actor': admission.OWNER.copy(), 'triggering_actor': admission.OWNER.copy(),
                 'pull_requests': [self.association()] if event == 'pull_request' else []}
@@ -71,8 +71,9 @@ class FakeGitHub:
         return copy.deepcopy({key: self.pr[key] for key in ('id', 'number', 'head', 'base')})
 
     def add_jobs(self, run, names):
-        self.rows[f"actions/runs/{run['id']}/attempts/1/jobs"] = [
-            {'name': name, 'run_id': run['id'], 'head_sha': run['head_sha'], 'status': 'completed',
+        self.rows[f"actions/runs/{run['id']}/attempts/{run['run_attempt']}/jobs"] = [
+            {'name': name, 'run_id': run['id'], 'run_attempt': run['run_attempt'],
+             'head_sha': run['head_sha'], 'status': 'completed',
              'conclusion': 'success', 'started_at': EARLIER, 'completed_at': EARLIER} for name in names]
 
     def add_run(self, number, expected, path, event, branch, names):
@@ -239,6 +240,51 @@ class AdmissionTests(unittest.TestCase):
                     mutate(api.rows[path])
                     with self.subTest(path=path, index=index, mutation=mutate), self.assertRaises(admission.Blocked):
                         api.verify()
+
+    def test_real_partial_rerun_cannot_reuse_carried_validation(self):
+        fixture = Path(__file__).parent / 'fixtures/github/hp95-partial-rerun.json'
+        old, retry = json.loads(fixture.read_text(encoding='utf-8'))
+        job, run = retry['jobs'][0], retry['run']
+        self.assertNotEqual(job['id'], old['jobs'][0]['id'])
+        self.assertEqual(job['run_attempt'], run['run_attempt'])
+        self.assertEqual(job['started_at'], old['jobs'][0]['started_at'])
+        self.assertLess(job['completed_at'], run['run_started_at'])
+        api = FakeGitHub()
+        path = f"actions/runs/{run['id']}/attempts/2"
+        api.rows[path], api.rows[path + '/jobs'] = run, retry['jobs']
+        with self.assertRaises(admission.Blocked):
+            admission.jobs_succeeded(api, run, run['head_sha'], admission.QUALITY_JOBS)
+
+    def test_fresh_rerun_only_passes_metadata_not_automatic_admission(self):
+        api = FakeGitHub()
+        api.pr_validation.update(run_attempt=2, run_started_at='2026-11-01T10:59:00Z')
+        api.add_jobs(api.pr_validation, admission.QUALITY_JOBS)
+        api.add_attempt(api.pr_validation, admission.VALIDATE_CALL)
+        self.assertEqual(api.verify()['reviewedHead'], HEAD)
+        with self.assertRaises(admission.UnprovenPRBase):
+            admission.verify(SOURCE, api.env, api.event, api)
+        job = api.rows['actions/runs/20/attempts/2/jobs'][0]
+        job['started_at'] = api.pr_validation['run_started_at']
+        with self.assertRaises(admission.Blocked):
+            api.verify()
+        job['started_at'] = EARLIER
+        api.rows['actions/runs/20/attempts/2']['run_started_at'] = NOW
+        with self.assertRaises(admission.Blocked):
+            api.verify()
+
+    def test_invalid_or_ambiguous_job_windows_block(self):
+        for target, key, value in (
+                ('run', 'run_started_at', None), ('run', 'run_started_at', 'invalid'),
+                ('run', 'run_started_at', '2026-11-01T11:00:00'),
+                ('job', 'run_attempt', 2), ('job', 'run_attempt', True), ('job', 'run_attempt', None),
+                ('job', 'started_at', '2026-11-01T10:59:59Z'), ('job', 'started_at', None),
+                ('job', 'completed_at', '2026-11-01T10:59:59Z'), ('job', 'completed_at', None),
+                ('job', 'completed_at', '2026-11-01T11:00:01Z')):
+            api = FakeGitHub()
+            job = api.rows['actions/runs/40/attempts/1/jobs'][0]
+            (job if target == 'job' else api.security)[key] = value
+            with self.subTest(target=target, key=key, value=value), self.assertRaises(admission.Blocked):
+                api.verify()
 
     def test_workflow_provenance_failures_and_stale_attempts(self):
         for name in ('pr_validation', 'pr_security', 'security'):

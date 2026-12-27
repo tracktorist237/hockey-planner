@@ -45,3 +45,13 @@ empty at capture. Validation's local reusable workflow identified a distinct
 test merge with the same ordered parents and Git tree as the published merge.
 The security run had no referenced workflows. No field was invented to turn
 this historical case into a delivery authorization.
+
+## Job freshness, 2026-12-27
+
+The original quality and security projections above were extended with
+`run_started_at` and job `run_attempt` from the corresponding attempt 1 and
+jobs endpoints after matching their original fields. `hp95-partial-rerun.json`
+projects `actions/runs/52143483529/attempts/{1,2}` and their `/jobs` results
+for the validation job only. Attempt 2 shows a different job ID and the new
+attempt number but copies both times from attempt 1. This is a negative case
+for automatic admission. It does not change manual HP-93 deployment policy.
