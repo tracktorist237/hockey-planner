@@ -38,15 +38,18 @@ still apply to every protected job. A successful rehearsal proves no VPS action.
    - `candidate / Verify CodeQL candidate`
 
 3. Verify that an independent reviewer can actually submit an authenticated
-   GitHub `APPROVED` review of the final head after CI. Pin that account's
+   GitHub `APPROVED` review of the final head after CI and before merge.
+   Timestamps tied at either boundary stop admission. Pin that account's
    numeric ID in `HP95_REVIEWER_ID`. It must differ from the PR author and the
    owner. A Codex report in a comment or description remains procedural evidence.
    Without a separate review identity, **keep manual mode**. Do not lock solo
    development behind an approval that nobody can submit.
 4. Pin the full reviewed policy commit in `HP95_POLICY_SHA` once. The admission
-   job checks out that revision. The base and merge must match its `.github`,
-   `.security`, `scripts`, `e2e` and package manifest and lockfile. Changes to
-   these controls require independent review, a manual release and a new pin.
+   job checks out that revision. Only the `src/` and `public/` directories
+   may differ from the pin on the base or merge. Git tree IDs cover all other
+   paths, including `e2e-staging/`, both Playwright configurations, workflows,
+   scripts and any new root files. Changes elsewhere require independent
+   review, a manual release and a new pin before resuming native delivery.
    Use repository variables only, with no environment overrides.
 5. The existing App's diagnostic check permission alone cannot read
    [rule suites](https://docs.github.com/en/rest/repos/rule-suites).

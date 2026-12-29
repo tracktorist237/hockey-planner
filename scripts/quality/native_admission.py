@@ -79,12 +79,15 @@ def enforce_merge(audit, ruleset, base, expected):
 
 
 def controls(api, revision):
-    """An ordinary application PR cannot change the gate or its CI/transport."""
-    tree = api.get('git/trees/' + sha(revision) + '?recursive=1')
+    """Compare root entries. Each directory SHA covers its entire subtree."""
+    tree = api.get('git/trees/' + sha(revision))
     require(tree['truncated'] is False)
-    paths = {i['path']: (i['mode'], i['sha']) for i in tree['tree']
-             if i['path'] in ('.github', '.security', 'scripts', 'e2e', 'package.json', 'package-lock.json')}
-    require(len(paths) == 6)
+    paths = {i['path']: (i['type'], i['mode'], sha(i['sha'])) for i in tree['tree']}
+    require(len(paths) == len(tree['tree']) and all('/' not in path for path in paths))
+    require({'.github', '.security', 'scripts', 'e2e', 'e2e-staging', 'package.json',
+             'package-lock.json', 'playwright.config.ts', 'playwright.staging.config.ts'} <= paths.keys())
+    for allowed in ('src', 'public'):
+        require(paths.pop(allowed, ())[:2] == ('tree', '040000'))
     return paths
 
 
@@ -95,7 +98,8 @@ def independent_review(api, pr, reviewer, finished, cutoff):
     require(all(r['state'] in ('COMMENTED', 'APPROVED') for r in current))
     selected = receipt.one([r for r in current if r['user']['id'] == reviewer and r['state'] == 'APPROVED'])
     require(selected['user']['type'] in ('Bot', 'User'))
-    require(finished <= timestamp(selected['submitted_at']) <= cutoff)
+    # Equal second-resolution timestamps cannot establish the required order.
+    require(finished < timestamp(selected['submitted_at']) < cutoff)
     return positive(selected['id'])
 
 

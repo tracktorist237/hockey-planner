@@ -43,9 +43,12 @@ class NativeTests(unittest.TestCase):
             'status': 'ahead', 'merge_base_commit': {'sha': BEFORE}}
         self.workflow = rows['actions/workflows/deploy-staging-vps.yml'] = {'state': 'active'}
         for sha in (fixture.POLICY.revision, BEFORE, SOURCE):
-            rows['git/trees/' + sha + '?recursive=1'] = {'truncated': False, 'tree': [
-                {'path': path, 'mode': '040000', 'sha': '1' * 40} for path in
-                ('.github', '.security', 'scripts', 'e2e', 'package.json', 'package-lock.json')]}
+            rows['git/trees/' + sha] = {'truncated': False, 'tree': [
+                {'path': path, 'mode': '040000', 'type': 'tree', 'sha': '1' * 40}
+                for path in ('.github', '.security', 'scripts', 'e2e', 'e2e-staging', 'src', 'public')] + [
+                {'path': path, 'mode': '100644', 'type': 'blob', 'sha': '2' * 40}
+                for path in ('package.json', 'package-lock.json', 'playwright.config.ts',
+                             'playwright.staging.config.ts', 'global.json', 'tsconfig.json')]}
         self.pr_rule = {'required_approving_review_count': 1, 'dismiss_stale_reviews_on_push': True,
                         'required_review_thread_resolution': True}
         self.ci_rule = {'strict_required_status_checks_policy': True, 'required_status_checks': [
@@ -124,9 +127,27 @@ class NativeTests(unittest.TestCase):
         with self.assertRaises(gate.Blocked):
             self.issue()
 
+    def test_review_order_must_be_unambiguous_at_github_precision(self):
+        self.rejected([(self.review, 'submitted_at', EARLIER), (self.review, 'submitted_at', NOW)])
+
+    def test_staging_and_ci_inputs_stay_pinned_across_application_changes(self):
+        tree = self.api.rows['git/trees/' + SOURCE]['tree']
+        self.rejected([(item, 'sha', HEAD) for item in tree if item['path'] not in ('src', 'public')])
+        for item in tree:
+            if item['path'] in ('src', 'public'):
+                item['sha'] = HEAD
+                self.assertTrue(self.issue())
+                self.rejected([(item, 'mode', '120000'), (item, 'type', 'blob')])
+            else:
+                with self.subTest(path=item['path']), patch.dict(item, sha=HEAD), self.assertRaises(gate.Blocked):
+                    native.snapshot(self.api, SOURCE, self.settings, self.api.event)
+        tree.append({'path': '.npmrc', 'mode': '100644', 'type': 'blob', 'sha': TREE})
+        with self.assertRaises(gate.Blocked):
+            self.issue()
+
     def test_fail_closed_on_drift_even_if_all_jobs_are_green(self):
         api = self.api
-        paths = api.rows['git/trees/' + SOURCE + '?recursive=1']
+        paths = api.rows['git/trees/' + SOURCE]
         self.rejected([(api.event, 'forced', True), (api.event, 'before', HEAD),
                        (api.pr, 'merged', False), (api.pr, 'merge_commit_sha', HEAD),
                        (self.comparison['merge_base_commit'], 'sha', HEAD),
