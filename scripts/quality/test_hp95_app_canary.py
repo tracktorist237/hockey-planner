@@ -74,11 +74,15 @@ class AppCanaryTests(unittest.TestCase):
             if path != FILE and path.suffix in ('.yml', '.yaml'):
                 raw = path.read_text(encoding='utf-8')
                 self.assertNotIn(FILE.name, raw.lower(), path)
-                if path.name == 'deploy-staging-vps.yml':
-                    # The only additional consumer is the protected rules reader.
-                    # Its token must never inherit the canary's checks write scope.
+                if path.name in ('deploy-staging-vps.yml', 'hp95-controller.yml'):
+                    # The two mutually exclusive admission paths can only read
+                    # rules. Neither inherits the canary's checks write scope.
                     workflow = yaml.safe_load(raw)
-                    self.assertEqual(workflow[True], {'push': {'branches': ['develop']}})
+                    if path.name == 'deploy-staging-vps.yml':
+                        self.assertEqual(workflow[True], {'push': {'branches': ['develop']}})
+                    else:
+                        self.assertEqual(set(workflow[True]), {'workflow_dispatch'})
+                        self.assertEqual(workflow['jobs']['admission']['needs'], 'guard')
                     reader = workflow['jobs']['admission']
                     self.assertEqual(reader['environment'], {'name': 'hp95-admission', 'deployment': False})
                     expected = dict(self.mint['with'])

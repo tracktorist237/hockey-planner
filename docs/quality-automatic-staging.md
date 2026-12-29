@@ -13,12 +13,16 @@ eligible features **after** a separate, one-time owner activation.
 | Empty or unset | [Manual HP-93](quality-frontend-staging-lock.md) stays in force with the exact `HP93_APPROVED_HEAD` |
 | `verify-owner-merge-v1` | Verify a real prepared merge and applied rules, skip deploy and smoke |
 | `owner-merge-v1` | Require that decision and recheck it before SSH, then deploy and smoke |
+| `verify-locked-v1` | Bind the protected push to a locked controller, verify the decision and applied rules, skip deploy and smoke |
+| `locked-v1` | Same controller and proof, rechecked before staging SSH, then require real HP-75 |
 | Any other value | Stop before any environment request |
 
-The two opt-in modes reject a simultaneous manual authorization, reruns,
+All opt-in modes reject a simultaneous manual authorization, reruns,
 debug runs and missing report references. There is no automatic fallback.
-Existing environment approvals remain effective. **Do not activate live
-mode with the current manual prompts or remove reviewers just to pass.**
+Merging a workflow change does not change settings or authorize a release.
+The original modes require the manual environment protections on develop.
+The locked modes require the separate cutover below. Never grant unreviewed
+workflows on develop automatic access to either environment.
 
 ## Coordinator handoff for an eligible feature
 
@@ -111,12 +115,91 @@ The App token never reaches the transport. Keep the [shared lock, recovery
 barrier and host pin](quality-frontend-staging-lock.md). The backend writer
 stays disabled.
 
+## Replacing the two environment prompts
+
+The [controller](../.github/workflows/hp95-controller.yml) runs only the reviewed
+policy on a frozen branch. The release source is still the protected develop
+push. The owner uses **Merge** once per eligible feature. Neither workflow
+can review deployments, modify GitHub settings or impersonate the owner.
+
+1. The original develop workflow runs validation and checks the owner push.
+   One job with Actions write and no checkout or environment dispatches the
+   fixed controller file on `hp95-<HP95_POLICY_SHA>` once. The
+   [dispatch API](https://docs.github.com/en/rest/actions/workflows#create-a-workflow-dispatch-event)
+   returns its run ID. A separate read-only waiting job binds this ID to the
+   original push's before SHA and mode in its GitHub job name. The parent
+   holds the existing concurrency group until the controller finishes.
+2. The [guard](../scripts/quality/locked_staging.py) treats both dispatch
+   inputs as untrusted. It requires the GitHub Actions bot, the locked ref,
+   both workflow identities, first attempts, the exact active waiting job
+   and the same reviewed controls on the parent and source. It checks the
+   signed owner merge, candidate, independent review, required CI, security,
+   rules and current tip without an environment. A direct dispatch, rerun,
+   stale push or missing response cannot provide this binding.
+3. Only the admission job receives the App key. It checks the applied rule
+   suite, recomputes the evidence and returns the matching digest. Only live
+   mode allows the transport to verify this decision again and send the
+   pinned HP-93 supervisor. The source argument must match the admitted
+   develop SHA. Only that SHA may pass real staging smoke. No dispatch input
+   selects executable code. The controller's GitHub ref identifies policy,
+   so record the **parent's develop SHA** and the child run link as evidence.
+4. The parent requires the exact four child jobs and their conclusions.
+   Verification mode requires both deployment jobs skipped. Live mode
+   requires all four successful. A missing result or an uncertain SSH
+   outcome requires operator reconciliation. Never retry deployment blindly.
+
+### One-time operator cutover after review and human merge
+
+The workflow has no settings writer. Obtain separate owner authorization for
+the frontend settings change. Keep the existing reviewers until all checks
+below for the replacement control have passed. Stop if anything is unknown.
+
+1. Confirm the reviewed HEAD, matching merge tree, green PR and develop
+   validation and security. A change to this policy itself cannot qualify
+   for automatic release. Verify that no deployment is active, pending or
+   uncertain. Disable the parent while changing settings. Keep the original
+   develop rules unchanged and the backend writer disabled.
+2. Create a fresh branch named `hp95-<40 lowercase hex digits of reviewed HEAD>`
+   at that exact commit. Verify it was never used by another run, has no
+   conflicting tag and has exactly that SHA. In
+   [Rulesets](https://github.com/tracktorist237/hockey-planner/settings/rules)
+   protect **only** this branch with one active repository ruleset, no
+   exclusions or bypass actors. Restrict creations, updates and deletions.
+   Disallow upstream sync. Verify the effective rules and branch tip again.
+   A read-only API may omit bypass lists. Verify these as administrator.
+3. Inspect **all workflows at that pin**, including reusable callers. Only
+   the controller may reach either environment from this branch. The old
+   deploy workflow is develop-push-only. The App probe must fail its develop
+   ref check before its environment. Verify no queued or historical runs
+   can use another workflow at this ref. Do not reuse branches for upgrades.
+4. With owner review still enforced, replace the branch filter for
+   [hp95-admission](https://github.com/tracktorist237/hockey-planner/settings/environments/32497778120/edit)
+   and [staging-smoke](https://github.com/tracktorist237/hockey-planner/settings/environments/23056228546/edit)
+   with exactly the locked **branch**. No tags, wildcards, develop, bypass
+   or environment variable overrides. Preserve secret separation. Verify
+   both saved filters, the branch lock and the reviewed workflow inventory
+   before replacing the reviewer requirement. Never allow all branches.
+5. In [Actions variables](https://github.com/tracktorist237/hockey-planner/settings/variables/actions)
+   pin that HEAD in `HP95_POLICY_SHA`, keep the verified develop ruleset ID,
+   leave `HP93_APPROVED_HEAD` unset and select `verify-locked-v1`. Once the
+   equivalent boundary is verified and approved, remove only the redundant
+   reviewer requirement on the two locked environments. Keep administrator
+   bypass disabled. Recheck both filters and the rules. Re-enable the parent.
+   This also blocks the old manual routes and optional App probe.
+6. Require a real eligible owner merge, automatic guard and admission, both
+   deployment jobs skipped and no approval prompt. After separate live
+   authorization switch to `locked-v1`. Require another eligible feature
+   merge with automatic deployment and successful HP-75 before closing HP-95.
+   A new policy revision requires fresh review and a new locked branch.
+
 ## Stop and rollback
 
-Disable the [workflow](https://github.com/tracktorist237/hockey-planner/actions/workflows/deploy-staging-vps.yml)
-and cancel outstanding runs. The reader and transport recheck workflow state.
+Disable the [parent](https://github.com/tracktorist237/hockey-planner/actions/workflows/deploy-staging-vps.yml)
+and [controller](https://github.com/tracktorist237/hockey-planner/actions/workflows/hp95-controller.yml)
+and cancel outstanding runs in both. The reader and transport recheck workflow state.
 A variable change alone cannot stop queued runs or active SSH. Reconcile any
-uncertain result using HP-93. Restore the reviewed manual environment controls,
+uncertain result using HP-93. Restore owner review on **both** environments
+and verify it before restoring develop-only branch access. Retain the lock,
 clear the switch and stale authorizations, then re-enable the manual workflow
 only after verification. Revert code through a reviewed PR. Never clear a
 recovery barrier as a shortcut.
