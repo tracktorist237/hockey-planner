@@ -85,6 +85,16 @@ class CandidateReceiptTests(unittest.TestCase):
                 gate.verify(SOURCE, self.api.env, self.api.event, self.api)
             command.assert_called_once()
 
+    def test_app_canary_never_satisfies_delivery_even_on_the_right_commit(self):
+        # Give the diagnostic every other field of a valid gate, including
+        # the pinned App, expected tree and receipt. Its name must disqualify it.
+        with patch.object(receipt.subprocess, 'run') as verify:
+            for result in ('neutral', 'success'):
+                with patch.dict(self.check, name='hp95/app-canary', conclusion=result):
+                    with self.assertRaises(gate.Blocked):
+                        self.replay()
+            verify.assert_not_called()
+
     def test_prepare_rejects_stale_or_unmerged_candidate_identity(self):
         pr = dict(self.api.pr, state='open', merged=False, merged_at=None, merge_commit_sha=CANDIDATE)
         for field, value in (('state', 'closed'), ('merged', True), ('draft', True),

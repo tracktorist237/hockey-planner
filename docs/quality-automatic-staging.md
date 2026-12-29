@@ -21,6 +21,50 @@ Both protected jobs still need their existing approvals. The new check
 avoids an approval that would immediately fail before SSH. It cannot
 recover or retry a deployment with an unknown outcome.
 
+## Test the GitHub App separately
+
+The [App connection test](../.github/workflows/hp95-app-canary.yml)
+is an optional manual diagnostic. PR checks exercise the workflow with
+fake replies. They never receive its environment or key. There is no
+push trigger, checkout, reusable caller, VPS access or staging deployment.
+Do not make `hp95/app-canary` required. Even a successful run does not
+prove `delivery/admission` or authorize a cutover.
+
+After independent review, human merge and verification of the merged
+workflow on the protected default branch, the owner can use
+[Actions → HP-95 App connection test](https://github.com/tracktorist237/hockey-planner/actions/workflows/hp95-app-canary.yml)
+and select **Run workflow** on `develop`. This is a separate operator
+decision. There is no SHA input. For this test:
+
+- Verify the exact workflow and commit before approving the job. The only
+  permitted environment is `hp95-admission`, restricted to branch `develop`
+  with owner review, administrator bypass off and no staging credentials.
+  Leave the independent `staging-smoke` protections intact. The test uses
+  `deployment: false`, so environment approval still applies without creating
+  a GitHub deployment record. Reject unexpected requests for this environment.
+- Confirm App 6445250 is installed for `tracktorist237/hockey-planner` only,
+  with checks write and metadata read. Keep `HP95_APP_PRIVATE_KEY` only in
+  that environment. No duplicate repository or organization secret, artifact,
+  runner file or workflow input should contain this key. Branch restrictions
+  alone do not authenticate the requesting workflow.
+- The pinned GitHub action mints an installation token for this repo with
+  checks write, then attempts to revoke it in its post-step. The numeric
+  `app-id` input is supported by this pin but deprecated. Review compatibility
+  before upgrading. The scope test checks what the issued token can access.
+  It does not audit all installations or the App's entire permission grant.
+- Expect a single **neutral** `hp95/app-canary` on the current develop commit,
+  with external ID `hp95-canary-<run ID>`. Verify the publisher ID, run, SHA,
+  check ID, readback and token revocation. Keep only these public identifiers.
+  Real delivery still needs its own trusted policy, reviewer and attestation.
+
+Re-runs are rejected. If a request times out, is cancelled or fails during
+publication, reconcile the check by SHA, App and external ID before another
+dispatch. A branch change during the write may leave a neutral diagnostic
+on the original SHA. Do not retry an uncertain write. If the key may be
+compromised, suspend the App and have its owner rotate the key. To stop
+testing, withhold approval and disable the diagnostic separately. This
+changes no deploy lock, recovery barrier, live authorization or backend writer.
+
 ## What the PR checks establish
 
 On same-repository PRs to develop, the security workflow passes the analyze step's
