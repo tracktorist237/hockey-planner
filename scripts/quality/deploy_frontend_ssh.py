@@ -31,11 +31,16 @@ def arguments(host, user, key, known_hosts, expected):
 
 
 def deliver(expected):
-    # HP-93 remains the only live mode. A configured HP-95 switch is a
-    # conflict, never permission to fall back to manual delivery.
-    if (sys.platform != 'linux' or os.environ.get('HP95_STAGING_AUTODEPLOY') or
-            not re.fullmatch('[0-9a-f]{40}', expected) or expected == '0' * 40 or
-            os.environ.get('GITHUB_SHA') != expected or os.environ.get('HP93_APPROVED_HEAD') != expected):
+    # Do not read connection settings until the selected mode is proven.
+    env = os.environ
+    mode = env.get('HP95_STAGING_AUTODEPLOY')
+    if (sys.platform != 'linux' or not re.fullmatch('[0-9a-f]{40}', expected)
+            or expected == '0' * 40 or env.get('GITHUB_SHA') != expected):
+        raise ValueError('Operator activation not approved')
+    if mode == 'owner-merge-v1':
+        from native_admission import recheck
+        recheck(expected)
+    elif mode or env.get('HP95_RECEIPT') or env.get('HP93_APPROVED_HEAD') != expected:
         raise ValueError('Operator activation not approved')
     values = {name: os.environ[name] for name in SECRETS}
     if not all(values.values()):

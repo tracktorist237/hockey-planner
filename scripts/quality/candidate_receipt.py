@@ -1,8 +1,7 @@
-"""HP-95 read-only rehearsal. No issuer, check writer, deploy entry point or secrets.
+"""HP-95 candidate reconstruction and offline attestation experiment.
 
-Build the same attestation subject on both sides of a merge. REST associations
-are deliberately NOT the source of the candidate. A matching record still cannot
-establish GitHub's native comparison policy. staging_admission.verify stays closed.
+The staging reader uses the CI facts only. This module cannot establish
+GitHub's native comparison policy or authorize a deployment on its own.
 """
 from dataclasses import dataclass
 import hashlib
@@ -75,6 +74,12 @@ def protected_tip(api, expected, policy):
 
 
 def candidate(api, pr, policy, before):
+    data, finished = ci_facts(api, pr, before)
+    data.update(policy=policy.revision, gateApp=policy.app_id, reviewer=policy.reviewer_id)
+    return data, finished
+
+
+def ci_facts(api, pr, before):
     """Reconstruct B/H/M/T using the exact test merge from both workflow attempts."""
     number = positive(pr['number'])
     for side in ('base', 'head'):
@@ -101,13 +106,13 @@ def candidate(api, pr, policy, before):
     native = one([r for r in checks if r['name'] == 'CodeQL' and r['app']['id'] == 57789])
     require(native['app']['slug'] == 'github-advanced-security' and native['head_sha'] == head)
     require(native['status'] == 'completed' and native['conclusion'] == 'success')
+    positive(native['id'])
     require(timestamp(security_jobs['CodeQL']['started_at']) <= timestamp(native['started_at'])
             <= timestamp(native['completed_at']) <= before)
     finished = max(timestamp(job['completed_at']) for job in
                    [*quality_jobs.values(), *security_jobs.values(), native])
     return {'version': 1, 'repositoryId': gate.REPOSITORY_ID, 'prId': positive(pr['id']),
-            'number': number, 'policy': policy.revision, 'gateApp': policy.app_id,
-            'reviewer': policy.reviewer_id, 'base': pr['base']['sha'], 'head': head,
+            'number': number, 'base': pr['base']['sha'], 'head': head,
             'merge': merge, 'tree': tree, 'quality': quality, 'security': security,
             'codeql': {'upload': upload, 'analysis': analysis, 'check': positive(native['id'])}}, finished
 

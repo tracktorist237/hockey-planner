@@ -18,7 +18,7 @@ def verify(staging, validation):
     assert staging.get('on', staging.get(True)) == {'push': {'branches': ['develop']}}
     assert staging['permissions'] == {'contents': 'read'}
     assert staging['concurrency'] == {'group': 'frontend-staging', 'cancel-in-progress': False}
-    assert set(staging['jobs']) == {'validation', 'activation', 'deploy', 'smoke'}
+    assert set(staging['jobs']) == {'validation', 'activation', 'admission', 'deploy', 'smoke'}
     assert staging['jobs']['validation'] == {'uses': './.github/workflows/validate.yml'}
     activation = staging['jobs']['activation']
     assert set(activation) == {'name', 'needs', 'if', 'runs-on', 'permissions', 'timeout-minutes', 'steps'}
@@ -29,12 +29,33 @@ def verify(staging, validation):
     assert set(preflight) == {'name', 'env', 'shell', 'run'} and preflight['shell'] == 'bash'
     assert 'secrets.' not in str(activation) and '${{' not in preflight['run']
     deploy, smoke = [staging['jobs'][key] for key in ('deploy', 'smoke')]
-    assert deploy['needs'] == ['validation', 'activation'] and deploy['if'] == GUARD
-    assert 'staging_admission.py' not in str(staging) and 'github.token' not in str(staging)
+    read = {k: 'read' for k in ('contents', 'actions', 'checks', 'pull-requests', 'security-events')}
+    admission = staging['jobs']['admission']
+    assert admission['permissions'] == deploy['permissions'] == read
+    assert admission['needs'] == ['validation', 'activation']
+    assert admission['if'] == GUARD + " && (vars.HP95_STAGING_AUTODEPLOY == 'owner-merge-v1' || vars.HP95_STAGING_AUTODEPLOY == 'verify-owner-merge-v1')"
+    assert admission['environment'] == {'name': 'hp95-admission', 'deployment': False}
+    assert admission['outputs'] == {'receipt': '${{ steps.verify.outputs.receipt }}'}
+    assert set(admission) == {'needs', 'if', 'environment', 'permissions', 'steps', 'outputs', 'runs-on', 'timeout-minutes'}
+    assert admission['runs-on'] == 'ubuntu-latest' and admission['timeout-minutes'] == 25
+    checkout, app, check = admission['steps']
+    assert checkout == {'uses': 'actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803',
+                        'with': {'ref': '${{ vars.HP95_POLICY_SHA }}', 'persist-credentials': False}}
+    assert set(app) == {'name', 'uses', 'id', 'with'} and app['id'] == 'app'
+    assert app['uses'] == 'actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e'
+    assert app['with'] == {'app-id': '6445250', 'private-key': '${{ secrets.HP95_APP_PRIVATE_KEY }}',
+                           'owner': 'tracktorist237', 'repositories': 'hockey-planner', 'permission-administration': 'read'}
+    assert set(check) == {'name', 'id', 'run', 'env'} and check['id'] == 'verify'
+    assert check['run'] == 'python3 -B scripts/quality/native_admission.py'
+    assert deploy['needs'] == ['validation', 'activation', 'admission']
+    assert deploy['if'] == ("(!cancelled()) && " + GUARD + " && needs.validation.result == 'success' && needs.activation.result == 'success' && "
+                            "((vars.HP95_STAGING_AUTODEPLOY == '' && needs.admission.result == 'skipped') || "
+                            "(vars.HP95_STAGING_AUTODEPLOY == 'owner-merge-v1' && needs.admission.result == 'success' && needs.admission.outputs.receipt != ''))")
+    assert 'staging_admission.py' not in str(staging) and 'github.token' not in str(activation)
     assert deploy['environment'] == smoke['environment'] == 'staging-smoke'
-    assert smoke['needs'] == 'deploy' and smoke['if'] == GUARD
+    assert smoke['needs'] == 'deploy' and smoke['if'] == "(!cancelled()) && needs.deploy.result == 'success' && " + GUARD
+    assert 'permissions' not in smoke
     for job in (deploy, smoke):
-        assert 'permissions' not in job
         assert not job.get('continue-on-error', False)
         for step in job['steps']:
             if not step.get('uses', '').startswith('actions/upload-artifact'):
@@ -49,15 +70,27 @@ def verify(staging, validation):
     assert gate['shell'] == 'bash'
     assert gate['run'].splitlines() == [
         'set -euo pipefail',
-        'test -z "$HP95_STAGING_AUTODEPLOY"',
         '[[ "$EXPECTED_SHA" =~ ^[0-9a-f]{40}$ && "$EXPECTED_SHA" != ' + '0' * 40 + ' ]]',
-        'test "$HP93_APPROVED_HEAD" = "$EXPECTED_SHA"']
+        'if [[ "$HP95_STAGING_AUTODEPLOY" == owner-merge-v1 ]]; then',
+        '  [[ -z "${HP93_APPROVED_HEAD:-}" && "$HP95_RECEIPT" =~ ^sha256:[0-9a-f]{64}$ ]]',
+        'else',
+        '  test -z "$HP95_STAGING_AUTODEPLOY"',
+        '  test -z "${HP95_RECEIPT:-}"',
+        '  test "$HP93_APPROVED_HEAD" = "$EXPECTED_SHA"',
+        'fi']
     assert gate['env'] == {'EXPECTED_SHA': '${{ github.sha }}',
                            'HP93_APPROVED_HEAD': '${{ vars.HP93_APPROVED_HEAD }}',
-                           'HP95_STAGING_AUTODEPLOY': '${{ vars.HP95_STAGING_AUTODEPLOY }}'}
-    assert preflight['env'] == gate['env']
+                           'HP95_STAGING_AUTODEPLOY': '${{ vars.HP95_STAGING_AUTODEPLOY }}',
+                           'HP95_RECEIPT': '${{ needs.admission.outputs.receipt }}'}
+    pins = {k: '${{ vars.' + k + ' }}' for k in ('HP95_RULESET_ID', 'HP95_POLICY_SHA')}
+    shared = {**pins, **{k: v for k, v in gate['env'].items() if k != 'HP95_RECEIPT'}}
+    assert preflight['env'] == shared
+    assert check['env'] == {**{k: v for k, v in shared.items() if k != 'EXPECTED_SHA'},
+                            'GH_TOKEN': '${{ github.token }}', 'RULES_TOKEN': '${{ steps.app.outputs.token }}',
+                            'APP_SLUG': '${{ steps.app.outputs.app-slug }}'}
     assert command['run'] == 'python scripts/quality/deploy_frontend_ssh.py --expected-sha "$EXPECTED_SHA"'
-    assert command['env'] == {**gate['env'],
+    assert command['env'] == {**gate['env'], **pins,
+        'GH_TOKEN': "${{ vars.HP95_STAGING_AUTODEPLOY == 'owner-merge-v1' && github.token || '' }}",
         **{key: '${{ secrets.' + key + ' }}' for key in ('VPS_HOST', 'VPS_USER', 'VPS_SSH_KEY', 'STAGING_KNOWN_HOSTS')}}
     assert 'secrets.' not in str({key: value for key, value in deploy.items() if key != 'steps'})
     assert all('secrets.' not in str(step) for step in steps[:-1])
@@ -161,6 +194,12 @@ class WorkflowGateTests(unittest.TestCase):
         mutations = (
             lambda w: w['concurrency'].update({'cancel-in-progress': True}),
             lambda w: w['jobs'].update(admission={'environment': 'staging-smoke'}),
+            lambda w: w['jobs']['admission']['steps'][0]['with'].update(ref='${{ github.sha }}'),
+            lambda w: w['jobs']['admission']['steps'][1]['with'].update({'permission-administration': 'write'}),
+            lambda w: w['jobs']['admission']['steps'][-1].update({'continue-on-error': True}),
+            lambda w: w['jobs']['admission']['steps'][-1]['env'].update(VPS_HOST='${{ secrets.VPS_HOST }}'),
+            lambda w: w['jobs']['admission'].update(environment='staging-smoke'),
+            lambda w: w['jobs']['deploy']['steps'][-1]['env'].update(HP95_RECEIPT='fake'),
             lambda w: w['jobs']['activation'].update(environment='staging-smoke'),
             lambda w: w['jobs']['activation'].update(permissions={'actions': 'read'}),
             lambda w: w['jobs']['activation'].update({'continue-on-error': True}),
