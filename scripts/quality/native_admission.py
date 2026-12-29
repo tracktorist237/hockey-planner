@@ -144,13 +144,13 @@ def owner_review(api, pr, published, data, finished, cutoff, required):
     return {'report': title_suffix(report), 'approvers': sorted(actors)}
 
 
-def push_checks(api, expected, run_id, *, rechecking):
+def push_checks(api, expected, run_id, *, rechecking, extra_jobs=()):
     run = api.get(f'actions/runs/{run_id}')
     gate.run_identity(run, expected, gate.DEPLOY, 'push', 'develop')
     require(run['id'] == run_id and run['run_attempt'] == 1 and run['status'] == 'in_progress')
     gate.owner(run['actor'])
     gate.owner(run['triggering_actor'])
-    names = gate.QUALITY_JOBS | ({'admission'} if rechecking else set())
+    names = gate.QUALITY_JOBS | set(extra_jobs) | ({'admission'} if rechecking else set())
     jobs = gate.jobs_succeeded(api, run, expected, names)
     security = gate.successful_run(api, expected, gate.SECURITY, 'push', 'develop',
                                    gate.SECURITY_JOBS, wait=True)
@@ -172,10 +172,14 @@ def snapshot(api, expected, env, event, *, audit=None, report=lambda _: None):
     gate.current_branch(api, expected)
     report('Checking develop validation and security jobs')
     push = push_checks(api, expected, number(env['GITHUB_RUN_ID']), rechecking=audit is None)
+    return decision(api, expected, event['before'], policy, ruleset, mode, push, audit, report)
+
+
+def decision(api, expected, base, policy, ruleset, mode, push, audit, report):
+    """Same signed owner decision for native pushes and bound controller runs."""
     report('Checking signed owner merge, parent commits and pinned controls')
-    pr, published = gate.merged_identity(api, expected, event)
+    pr, published = gate.merged_identity(api, expected, {'before': base})
     cutoff = timestamp(pr['merged_at'])
-    base = event['before']
     # The reviewed head must already contain the actual merge base.
     head = pr['head']['sha']
     comparison = api.get(f'compare/{base}...{head}?per_page=1')

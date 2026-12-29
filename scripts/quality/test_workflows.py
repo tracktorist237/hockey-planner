@@ -18,7 +18,19 @@ def verify(staging, validation):
     assert staging.get('on', staging.get(True)) == {'push': {'branches': ['develop']}}
     assert staging['permissions'] == {'contents': 'read'}
     assert staging['concurrency'] == {'group': 'frontend-staging', 'cancel-in-progress': False}
-    assert set(staging['jobs']) == {'validation', 'activation', 'admission', 'deploy', 'smoke'}
+    assert set(staging['jobs']) == {'validation', 'activation', 'admission', 'deploy', 'smoke',
+                                    'dispatch', 'await-controller'}
+    for key, need, scope in [('dispatch', ['validation', 'activation'], 'write'),
+                             ('await-controller', 'dispatch', 'read')]:
+        handoff = staging['jobs'][key]
+        assert handoff['needs'] == need and handoff['permissions'] == {'actions': scope}
+        assert 'environment' not in handoff and 'secrets.' not in str(handoff)
+        assert handoff['runs-on'] == 'ubuntu-latest' and len(handoff['steps']) == 1
+        step, = handoff['steps']
+        assert 'uses' not in step and '${{' not in step['run']
+        assert 'continue-on-error' not in step and 'continue-on-error' not in handoff
+    assert staging['jobs']['dispatch']['if'] == (GUARD + " && (vars.HP95_STAGING_AUTODEPLOY == 'verify-locked-v1' || "
+                                                 "vars.HP95_STAGING_AUTODEPLOY == 'locked-v1')")
     assert staging['jobs']['validation'] == {'uses': './.github/workflows/validate.yml'}
     activation = staging['jobs']['activation']
     assert set(activation) == {'name', 'needs', 'if', 'runs-on', 'permissions', 'timeout-minutes', 'steps'}
