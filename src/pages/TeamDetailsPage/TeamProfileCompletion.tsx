@@ -53,7 +53,7 @@ export function TeamProfileCompletion({ team, compact = false }: TeamProfileComp
         <h3 style={{ margin: 0, fontSize: 15, fontWeight: 900, color: "var(--hp-text-strong)" }}>
           Заполненность профиля
         </h3>
-        <strong style={{ color: "var(--hp-primary)", fontSize: 18, whiteSpace: "nowrap" }}>
+        <strong style={{ color: "var(--hp-primary-text)", fontSize: 18, whiteSpace: "nowrap" }}>
           {completed}/{total}
         </strong>
       </div>
