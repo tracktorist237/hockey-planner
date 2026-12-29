@@ -15,6 +15,7 @@ import sys
 import tempfile
 import time
 import unittest
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[2]
 HELPER = ROOT / 'scripts/staging/deploy_frontend.py'
@@ -55,6 +56,23 @@ class TransportTests(unittest.TestCase):
         self.assertEqual(result.returncode, 1)
         self.assertIn(b'BLOCKED', result.stderr)
         self.assertNotIn(b'Traceback', result.stderr)
+
+    def test_transport_requires_manual_approval_before_reading_any_connection_secret(self):
+        module = load(TRANSPORT, 'transport')
+        with patch.object(module.sys, 'platform', 'linux'), patch.object(module.subprocess, 'Popen') as connect:
+            for expected, approved, source, switch in (
+                    (SHA, '', SHA, ''), (SHA, 'b' * 40, SHA, ''), (SHA, SHA, 'b' * 40, ''),
+                    ('develop', 'develop', 'develop', ''), ('0' * 40, '0' * 40, '0' * 40, ''),
+                    (SHA, SHA, SHA, 'protected-develop-merged-pr-v1'), (SHA, SHA, SHA, 'false')):
+                env = {'HP93_APPROVED_HEAD': approved, 'GITHUB_SHA': source, 'HP95_STAGING_AUTODEPLOY': switch}
+                with self.subTest(env=env), patch.dict(os.environ, env, clear=True):
+                    with self.assertRaisesRegex(ValueError, 'Operator activation not approved'):
+                        module.deliver(expected)
+            # Only the approved push may reach the credential lookup.
+            with patch.dict(os.environ, {'HP93_APPROVED_HEAD': SHA, 'GITHUB_SHA': SHA}, clear=True):
+                with self.assertRaisesRegex(KeyError, 'VPS_HOST'):
+                    module.deliver(SHA)
+            connect.assert_not_called()
 
 
 @unittest.skipUnless(sys.platform == 'linux', 'Linux lifetime regressions require Linux; mandatory PR CI runs them')

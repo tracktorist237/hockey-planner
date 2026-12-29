@@ -1,9 +1,10 @@
 # HP-93 frontend staging admission and recovery
 
-This is code/CI/documentation preparation only. **The current VPS has NOT been
-verified or provisioned for this protocol. No VPS access or staging deployment
-was performed.** Human merge/activation requires separately approved operator
-preflight. HP-93 and HP-92 must not be marked Done on implementation evidence.
+The [manual staging run after PR #30](https://github.com/tracktorist237/hockey-planner/actions/runs/52143483529/attempts/2)
+completed deploy and HP-75. This is historical evidence for that SHA only.
+[HP-95 diagnostics](quality-automatic-staging.md) do not authorize deployment.
+Leave `HP95_STAGING_AUTODEPLOY` unset. A nonempty value blocks the manual
+workflow before checkout and again before the transport reads credentials.
 
 ## Shared protocol and compatibility
 
@@ -119,12 +120,11 @@ lock is held. If filesystem durability itself is unavailable, admission and
 recovery must remain an operator decision; no program can promise persistence
 after storage failure.
 
-## First staging release — separate owner activation
+## Staging release with manual approval
 
-The owner reports that both legacy staging deployment workflows are disabled,
-`HP93_APPROVED_HEAD` is absent and the host pin exists only in `staging-smoke`.
-These are supplied settings facts, not proof of VPS readiness. This PR update
-does not enable either workflow or perform any deployment.
+Keep the existing `staging-smoke` environment protection for both deploy and
+smoke. Keep the backend writer disabled. Verify the prerequisites for each
+release. Never infer current VPS readiness from a previous successful run.
 
 1. Obtain green mandatory quality/security CI and a new independent review for
    the final PR head before human merge. The approval of the previous head does
@@ -140,14 +140,17 @@ does not enable either workflow or perform any deployment.
 4. Separately authorize human merge, frontend workflow activation and its trigger
    sequence. The workflow accepts only develop pushes; enabling it must not be
    assumed to replay a push received while disabled. No dispatch route is added.
-   A missing variable fails closed, so an initial eligible run can fail without
-   SSH; after the actual merged SHA is known, the owner can approve that SHA and
-   rerun the eligible run. Do not invent an alternate deployment route.
+   The initial attempt can have an empty or stale variable. The `activation`
+   job then fails before either request for protected environment access.
+   Check its summary and confirm deploy was skipped. If SSH could have
+   started, first reconcile the outcome under the recovery rules below.
 5. Set repository variable `HP93_APPROVED_HEAD` to the full 40-character **actual
-   develop source SHA used by the run**, then start/rerun that exact eligible run.
+   develop source SHA used by the run** after confirming it is still the
+   current reviewed tip. For a failed preflight, select **Re-run failed jobs**
+   on that exact run. Do not approve an old or superseded commit.
    The PR head or synthetic PR merge SHA may differ from the final merge/squash
    commit. Do not depend on changing a variable while a job is already waiting.
-6. Observe: successful validation → deploy environment approval/protection →
+6. Observe successful validation → credential-free SHA check → deploy environment approval/protection →
    first-step exact-SHA check → pinned checkout/setup → SSH helper SHA recheck →
    shared-lock/barrier deployment → successful deploy → smoke environment
    protection/approval as requested by GitHub → HP-75 verification of that same
@@ -178,7 +181,7 @@ recovery. Backend HP-92 activation is a separate dependency, never implicit in a
 frontend smoke. Implement/test that agreed policy in a separate scoped change;
 this PR neither chooses an automatic approval mechanism nor activates a conveyor.
 
-## Operator activation prerequisites — all unverified
+## Operator prerequisites to verify before release
 
 Before approving a develop SHA, the owner must independently confirm:
 

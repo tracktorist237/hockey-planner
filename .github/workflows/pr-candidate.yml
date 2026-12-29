@@ -1,0 +1,25 @@
+name: PR candidate diagnostics
+on:
+  workflow_call:
+    inputs:
+      sarif-id:
+        type: string
+        required: true
+permissions:
+  contents: read
+  security-events: read
+jobs:
+  compare:
+    name: Verify CodeQL candidate
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Match the processed upload to the PR merge (diagnostic only)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SARIF_ID: ${{ inputs.sarif-id }}
+        run: python3 -B scripts/quality/pr_candidate.py

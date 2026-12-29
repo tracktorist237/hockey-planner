@@ -66,6 +66,10 @@ SHA and verdict. A draft can say review is pending, but self-review is never
 independent approval. This evidence is procedural, not a fabricated required
 status check or a second human GitHub approval.
 
+Manual staging requires [HP-93 operator approval](docs/quality-frontend-staging-lock.md)
+for the actual develop commit. [HP-95 diagnostics](docs/quality-automatic-staging.md)
+cannot authorize deployment or substitute for independent review.
+
 ## Local verification and contracts
 
 For runtime changes run focused tests, full Jest and production build:
@@ -127,7 +131,8 @@ rules. These docs and the template do not enable GitHub protection themselves.
 PR validation uses `pull_request`, read-only contents permissions, no staging
 environment and no staging secrets. Never introduce `pull_request_target` to
 execute untrusted code with privileged credentials. Task branch pushes do not
-deploy. Develop pushes run validation -> deploy (`needs: validation`) -> HP-75
+deploy. Develop pushes run validation -> credential-free activation check
+-> deploy (requires both validation and activation) -> HP-75
 smoke (`needs: deploy`), with protected `staging-smoke` diagnostics secrets.
 Both prerequisites must succeed; do not bypass them with `always()`.
 

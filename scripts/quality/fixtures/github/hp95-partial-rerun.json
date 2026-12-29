@@ -1,0 +1,50 @@
+[
+  {
+    "run": {
+      "id": 52143483529,
+      "head_sha": "c309d552eaa7c044a557b82fbb5615c74b8682bf",
+      "run_attempt": 1,
+      "run_started_at": "2026-12-27T17:15:10Z",
+      "updated_at": "2026-12-27T17:29:35Z",
+      "status": "completed",
+      "conclusion": "failure"
+    },
+    "jobs": [
+      {
+        "id": 161239246445,
+        "name": "validation / Frontend quality gate",
+        "run_id": 52143483529,
+        "run_attempt": 1,
+        "head_sha": "c309d552eaa7c044a557b82fbb5615c74b8682bf",
+        "status": "completed",
+        "conclusion": "success",
+        "started_at": "2026-12-27T17:19:21Z",
+        "completed_at": "2026-12-27T17:22:20Z"
+      }
+    ]
+  },
+  {
+    "run": {
+      "id": 52143483529,
+      "head_sha": "c309d552eaa7c044a557b82fbb5615c74b8682bf",
+      "run_attempt": 2,
+      "run_started_at": "2026-12-27T17:31:12Z",
+      "updated_at": "2026-12-27T17:42:32Z",
+      "status": "completed",
+      "conclusion": "success"
+    },
+    "jobs": [
+      {
+        "id": 161243988817,
+        "name": "validation / Frontend quality gate",
+        "run_id": 52143483529,
+        "run_attempt": 2,
+        "head_sha": "c309d552eaa7c044a557b82fbb5615c74b8682bf",
+        "status": "completed",
+        "conclusion": "success",
+        "started_at": "2026-12-27T17:19:21Z",
+        "completed_at": "2026-12-27T17:22:20Z"
+      }
+    ]
+  }
+]

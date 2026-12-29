@@ -31,14 +31,17 @@ def arguments(host, user, key, known_hosts, expected):
 
 
 def deliver(expected):
-    # Runner only. The workflow must approve exact SHA BEFORE granting secrets.
-    if sys.platform != 'linux' or os.environ.get('HP93_APPROVED_HEAD') != expected:
+    # HP-93 remains the only live mode. A configured HP-95 switch is a
+    # conflict, never permission to fall back to manual delivery.
+    if (sys.platform != 'linux' or os.environ.get('HP95_STAGING_AUTODEPLOY') or
+            not re.fullmatch('[0-9a-f]{40}', expected) or expected == '0' * 40 or
+            os.environ.get('GITHUB_SHA') != expected or os.environ.get('HP93_APPROVED_HEAD') != expected):
         raise ValueError('Operator activation not approved')
     values = {name: os.environ[name] for name in SECRETS}
     if not all(values.values()):
         raise ValueError('Missing connection prerequisite')
     environment = {name: value for name, value in os.environ.items()
-                   if name not in (*SECRETS, 'SSH_AUTH_SOCK', 'SSH_AGENT_PID')}
+                   if name not in (*SECRETS, 'GH_TOKEN', 'GITHUB_TOKEN', 'SSH_AUTH_SOCK', 'SSH_AGENT_PID')}
     with tempfile.TemporaryDirectory(prefix='hp93-ssh-') as private:
         directory = Path(private)
         os.chmod(directory, 0o700)
