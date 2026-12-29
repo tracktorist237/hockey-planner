@@ -1,25 +1,102 @@
-# HP-95 candidate diagnostics
+# HP-95 frontend staging after human merge
 
-**Automatic staging remains blocked.** This change prepares PR diagnostics
-and tests for future admission. The only live delivery path uses
-[HP-93 manual approval](quality-frontend-staging-lock.md). Keep
-`HP95_STAGING_AUTODEPLOY` unset. Any nonempty value blocks the manual path.
-No value enables automatic delivery.
+**Default mode is manual.** Merging this change does not activate automatic
+delivery. Keep the existing environment approvals in place. The owner must
+separately authorize changes to GitHub settings and the live trial.
 
-After human merge, the develop push runs validation. The `activation` job
-checks the repository variable before asking for access to an environment.
-It has no token permissions, checkout, staging credentials or remote commands.
-An empty or stale variable stops this attempt with the exact source SHA and
-instructions in the summary. Never approve a different or superseded SHA.
-The protected
-`staging-smoke` deploy job checks `HP93_APPROVED_HEAD` against the exact
-push SHA before checkout or SSH secret binding. The transport repeats the
-check against the runner SHA before reading credentials. The shared lock,
-recovery barrier and cancellation protocol still apply. The protected
-[HP-75 smoke](quality-staging-smoke.md) requires a successful deployment.
-Both protected jobs still need their existing approvals. The new check
-avoids an approval that would immediately fail before SSH. It cannot
-recover or retry a deployment with an unknown outcome.
+## One workflow, one decision
+
+The [staging workflow](../.github/workflows/deploy-staging-vps.yml) validates
+a push to protected `develop` first. The repository variable
+`HP95_STAGING_AUTODEPLOY` selects exactly one path.
+
+| Value | Before the VPS | Delivery |
+| --- | --- | --- |
+| Unset or empty | [HP-93](quality-frontend-staging-lock.md) checks the operator's exact `HP93_APPROVED_HEAD` before requesting approval and again before SSH | Existing deploy and HP-75 |
+| `verify-native-v1` | Read the actual rule decision, reviews and CI in `hp95-admission` | Deploy and smoke skipped |
+| `native-rules-v1` | Same checks plus a fresh decision in the protected transport | Deploy followed by [HP-75](quality-staging-smoke.md) on success |
+| Anything else | Stop before environment access | None |
+
+Both native modes reject a simultaneous HP-93 authorization, reruns and debug
+runs. Failure never selects the other path. The current environment rules
+still apply to every protected job. A successful rehearsal proves no VPS action.
+
+## One-time prerequisites for a separately authorized trial
+
+1. Retain the classic protected branch and its required quality check from
+   GitHub Actions for everyone. Inspect all branch rules, bypass actors and
+   environment policies with the owner. Block activation if evidence is missing.
+2. Use an active repository branch ruleset targeting only `refs/heads/develop`,
+   without exclusions or bypasses. Pin its numeric ID in `HP95_RULESET_ID`.
+   Require PRs, at least one approval, stale approval dismissal, resolved
+   conversations and an up-to-date branch. Require these checks from GitHub
+   Actions (integration 15368) and require CodeQL merge protection at **all**
+   severities for both alerts and security alerts.
+
+   - `validation / Frontend quality gate`
+   - `Deterministic dependency audit`
+   - `candidate / Verify CodeQL candidate`
+
+3. Verify that an independent reviewer can actually submit an authenticated
+   GitHub `APPROVED` review of the final head after CI. Pin that account's
+   numeric ID in `HP95_REVIEWER_ID`. It must differ from the PR author and the
+   owner. A Codex report in a comment or description remains procedural evidence.
+   Without a separate review identity, **keep manual mode**. Do not lock solo
+   development behind an approval that nobody can submit.
+4. Pin the full reviewed policy commit in `HP95_POLICY_SHA` once. The admission
+   job checks out that revision. The base and merge must match its `.github`,
+   `.security`, `scripts`, `e2e` and package manifest and lockfile. Changes to
+   these controls require independent review, a manual release and a new pin.
+   Use repository variables only, with no environment overrides.
+5. The existing App's diagnostic check permission alone cannot read
+   [rule suites](https://docs.github.com/en/rest/repos/rule-suites).
+   The admission job requests only Administration **read** for this one
+   repository. Confirm this permission separately with the owner. Isolate
+   the App key in `hp95-admission` and the VPS credentials in `staging-smoke`.
+   Limit both to trusted workflows on protected develop. Branch filters alone
+   cannot isolate workflows. Withhold approval until workflow changes, other
+   environment consumers and every release path have equivalent protection.
+
+## Evidence and operator decision
+
+The owner merges the up-to-date PR using GitHub's merge commit method. The
+[reader](../scripts/quality/native_admission.py) checks the signed merge,
+its parents, the head tree and the candidate tree recorded by both first PR
+workflow attempts. It matches the CodeQL analysis to the SARIF upload, the
+native CodeQL check to the head and the approval to that same head after CI.
+It checks validation and security again on the resulting develop commit.
+
+The isolated App reads the matching rule suite for this push. All active
+evaluations must pass, including the three pinned rules. The policy must
+predate the merge. A missing or ambiguous record, an untrusted review, a
+bypass or a changed branch stops delivery. No new check, attestation, per-PR
+text marker or manual SHA is required in native mode.
+
+Only a digest crosses the job boundary. The deploy job requires success of
+that same admission job and reconstructs the live evidence using a read-only
+job token before reading SSH settings. No App token reaches the transport.
+The [shared lock, recovery barrier and pinned SSH protocol](quality-frontend-staging-lock.md)
+remain mandatory. The backend writer stays disabled.
+
+Start with a separately approved verification-only push. Record the PR,
+head, merge SHA, CI, review, rule decision, successful admission and both
+skipped jobs. Confirm negative cases on isolated fixtures. A missing API
+permission, missing historical analysis or uncertain rule evaluation blocks
+cutover. The owner must review equivalent protection for both environments
+before replacing any manual approval. Do not remove reviewers to make a run
+pass. Only a separate live trial on a feature merge with deploy and real
+HP-75 on that SHA and no additional clicks satisfies HP-95.
+
+## Stop and rollback
+
+Disable the [staging workflow](https://github.com/tracktorist237/hockey-planner/actions/workflows/deploy-staging-vps.yml)
+and cancel outstanding runs. The reader and transport recheck workflow state.
+Changing variables alone cannot revoke queued runs or stop an active SSH
+transaction. Reconcile any uncertain outcome using HP-93 before authorizing
+another run. Restore the reviewed manual environment protections, clear the
+native switch and any stale one-release authorization, then re-enable the
+manual workflow only after operator verification. Roll code back with a
+reviewed revert. Never clear a recovery barrier as a shortcut.
 
 ## Test the GitHub App separately
 
@@ -34,7 +111,7 @@ After independent review, human merge and verification of the merged
 workflow on the protected default branch, the owner can use
 [Actions → HP-95 App connection test](https://github.com/tracktorist237/hockey-planner/actions/workflows/hp95-app-canary.yml)
 and select **Run workflow** on `develop`. This is a separate operator
-decision. There is no SHA input. For this test:
+decision. There is no SHA input. Use this checklist for the test.
 
 - Verify the exact workflow and commit before approving the job. The only
   permitted environment is `hp95-admission`, restricted to branch `develop`
@@ -43,7 +120,7 @@ decision. There is no SHA input. For this test:
   `deployment: false`, so environment approval still applies without creating
   a GitHub deployment record. Reject unexpected requests for this environment.
 - Confirm App 6445250 is installed for `tracktorist237/hockey-planner` only,
-  with checks write and metadata read. Keep `HP95_APP_PRIVATE_KEY` only in
+  with checks write and metadata read for this probe. Keep `HP95_APP_PRIVATE_KEY` only in
   that environment. No duplicate repository or organization secret, artifact,
   runner file or workflow input should contain this key. Branch restrictions
   alone do not authenticate the requesting workflow.
@@ -55,7 +132,7 @@ decision. There is no SHA input. For this test:
 - Expect a single **neutral** `hp95/app-canary` on the current develop commit,
   with external ID `hp95-canary-<run ID>`. Verify the publisher ID, run, SHA,
   check ID, readback and token revocation. Keep only these public identifiers.
-  Real delivery still needs its own trusted policy, reviewer and attestation.
+  The probe never authorizes delivery.
 
 Re-runs are rejected. If a request times out, is cancelled or fails during
 publication, reconcile the check by SHA, App and external ID before another
@@ -64,92 +141,3 @@ on the original SHA. Do not retry an uncertain write. If the key may be
 compromised, suspend the App and have its owner rotate the key. To stop
 testing, withhold approval and disable the diagnostic separately. This
 changes no deploy lock, recovery barrier, live authorization or backend writer.
-
-## What the PR checks establish
-
-On same-repository PRs to develop, the security workflow passes the analyze step's
-SARIF upload ID to a separate read-only job after both security jobs succeed. The
-job checks processing and retrieves the analysis by that ID, requiring a single
-error-free CodeQL row for this candidate, PR ref, category and analysis key.
-It prints only diagnostic IDs and SHAs. It receives no staging secrets or write
-permissions. The deploy workflow never consumes the log as proof of approval.
-
-## What the offline admission tests establish
-
-The deploy workflow and SSH transport do not call the automatic verifier.
-Tests exercise its metadata checks independently of the final denial.
-
-The verifier requires both selected PR workflow attempts to reference the same
-test merge on `refs/pull/<number>/merge`. It checks the complete local workflow
-path and SHA for `validate.yml` and `pr-candidate.yml` respectively. It reads the
-test commit by SHA, checks its ordered parents against the PR base and head and
-compares its Git tree with the actual develop merge. The commit IDs may differ.
-PR #30 is a recorded example. Its earlier security run lacks this reference and
-all three post-merge associations were empty. It is ineligible for automatic replay.
-
-For each required job, the verifier checks attempt number, SHA and execution
-interval. On reruns the attempt endpoint must confirm the new start time.
-A copied success may have a new job ID and attempt number but retain its
-original timestamps. Jobs that predate a retry or start on an ambiguous
-same-second retry boundary are rejected. The
-[recorded partial rerun](../scripts/quality/fixtures/github/README.md)
-covers this case. Manual HP-93 rerun policy is unchanged.
-
-## Rehearsing a single admission record
-
-`scripts/quality/candidate_receipt.py` has no live caller. The offline test
-uses the same record builder before and after a simulated merge. Run it with
-`python -m unittest discover -s scripts/quality -p 'test_candidate_receipt.py'`.
-It creates no check, attestation, environment or deployment.
-
-1. The proposed trusted policy pins the issuer workflow revision P, a
-   separate reviewer account ID and a checks-only App ID. No values are
-   configured here. Only the operator can select these pins. The candidate
-   must never select its own policy or execute in the issuer job.
-2. Both CI attempts must identify the same GitHub test merge M, with ordered
-   parents B (develop) and H (PR head) and tree T. The record carries the
-   repository, PR, run, attempt, job, SARIF upload, analysis and native CodeQL
-   check IDs. Version 1 rejects retries and ambiguous results. It requires a
-   distinct authenticated GitHub review after those jobs with state
-   `APPROVED` on H. Its first line binds the decision to the candidate with
-   `HP95-Candidate: sha256:<hex>`, computed over sorted compact JSON before
-   adding the review ID and submission time. A copied line cannot replace
-   the active review. Existing procedural reviews remain valid only for the
-   manual process.
-3. The proposed issuer would attest the exact bytes from `prepare` as
-   `admission.json` using GitHub build provenance. The trusted caller runs
-   from develop at B and would pin the reusable issuer at P. The dedicated
-   App would publish one required `delivery/admission` check on M with that
-   file's SHA-256 digest as its external ID. No workflow in this PR has
-   authority to issue this evidence.
-4. `replay` reconstructs the subject from fresh GitHub data on both sides
-   of [GitHub CLI verification](https://cli.github.com/manual/gh_attestation_verify).
-   It checks the signed human merge C, ordered parents, T, the protected
-   develop tip, exact required App and current review. CLI verification
-   requires the pinned signer, source B, develop ref, repository, hosted
-   runner and predicate. Missing support blocks verification. The tests
-   substitute only synthetic GitHub responses and the CLI process. A
-   successful rehearsal returns `diagnosticOnly` and grants no rights.
-
-## F1 remains open for automation
-
-Current REST associations can follow a changed PR or disappear after merge.
-Matching trees and a processed upload do not authenticate the native CodeQL
-alert verdict for that candidate. A PR comment or description cannot
-authenticate an independent review either. Keep `UnprovenPRBase` in place.
-No caller may treat metadata, a log, a switch or a PR-controlled result as
-an admission record.
-
-Automatic delivery requires a separately reviewed trusted issuer binding
-both decisions to the exact candidate, end-to-end negative tests for stale
-or forged evidence, reruns, skipped checks, revoked reviews and changed
-trees, and separate owner authorization for any cutover. Keep credentials
-isolated and all existing protections in force.
-
-Before any cutover, independently verify strict develop checks, the required
-App identity, no bypass, native CodeQL merge protection and the staging-only
-credential boundary. Exercise a real isolated candidate with an attested
-record, then reject stale base/same head, changed tree, skipped or rerun jobs,
-forged issuer and revoked review. Prove revocation immediately before delivery.
-Until that evidence exists, keep automatic delivery disabled. Do not remove
-environment reviewers, configure the switch or deploy from a rehearsal.

@@ -67,8 +67,10 @@ independent approval. This evidence is procedural, not a fabricated required
 status check or a second human GitHub approval.
 
 Manual staging requires [HP-93 operator approval](docs/quality-frontend-staging-lock.md)
-for the actual develop commit. [HP-95 diagnostics](docs/quality-automatic-staging.md)
-cannot authorize deployment or substitute for independent review.
+for the actual develop commit. [HP-95 native staging](docs/quality-automatic-staging.md)
+is off by default. It requires separate owner activation, enforced branch rules
+and an authenticated independent GitHub review on the final head after CI.
+Keep the manual path while a trusted review identity is unavailable.
 
 ## Local verification and contracts
 
@@ -111,7 +113,8 @@ If admin API/CLI credentials are unavailable, do not work around access. Report
    edit the matching rule or choose **Add classic branch protection rule**.
    Pattern: exactly `develop`. Do not edit master rules.
 2. Enable **Require a pull request before merging**. Leave **Require approvals**
-   unchecked so a second human reviewer does not block solo development.
+   unchecked for the manual solo workflow. Verify the independent reviewer
+   prerequisite before any separate HP-95 ruleset activation.
 3. Enable **Require status checks to pass before merging**; select
    `validation / Frontend quality gate` from GitHub Actions. Enable **Require
    branches to be up to date before merging**. If missing, wait for the real

@@ -30,13 +30,21 @@ jobs:
           EXPECTED_SHA: ${{ github.sha }}
           HP93_APPROVED_HEAD: ${{ vars.HP93_APPROVED_HEAD }}
           HP95_STAGING_AUTODEPLOY: ${{ vars.HP95_STAGING_AUTODEPLOY }}
+          HP95_POLICY_SHA: ${{ vars.HP95_POLICY_SHA }}
+          HP95_REVIEWER_ID: ${{ vars.HP95_REVIEWER_ID }}
+          HP95_RULESET_ID: ${{ vars.HP95_RULESET_ID }}
         run: |
           set -euo pipefail
-          if [[ -n "${HP95_STAGING_AUTODEPLOY:-}" ]]; then
-            echo '::error::Conflicting delivery modes. Automatic staging is disabled.'
-            exit 1
-          fi
           [[ "$EXPECTED_SHA" =~ ^[0-9a-f]{40}$ && "$EXPECTED_SHA" != 0000000000000000000000000000000000000000 ]]
+          if [[ -n "${HP95_STAGING_AUTODEPLOY:-}" ]]; then
+            [[ "$HP95_STAGING_AUTODEPLOY" == native-rules-v1 || "$HP95_STAGING_AUTODEPLOY" == verify-native-v1 ]]
+            [[ -z "${HP93_APPROVED_HEAD:-}" && "$GITHUB_RUN_ATTEMPT" == 1 && "$GITHUB_REF_PROTECTED" == true ]]
+            [[ "$GITHUB_ACTOR_ID" == 74918383 && "$GITHUB_TRIGGERING_ACTOR" == tracktorist237 && -z "${RUNNER_DEBUG:-}" ]]
+            [[ "$HP95_POLICY_SHA" =~ ^[0-9a-f]{40}$ && "$HP95_POLICY_SHA" != 0000000000000000000000000000000000000000 ]]
+            [[ "$HP95_REVIEWER_ID" =~ ^[1-9][0-9]{0,18}$ && "$HP95_REVIEWER_ID" != 74918383 ]]
+            [[ "$HP95_RULESET_ID" =~ ^[1-9][0-9]{0,18}$ ]]
+            exit 0
+          fi
           if [[ "${HP93_APPROVED_HEAD:-}" != "$EXPECTED_SHA" ]]; then
             {
               echo '### Staging is awaiting authorization'
@@ -48,25 +56,87 @@ jobs:
             echo '::error::This attempt lacks exact staging authorization. See the run summary.'
             exit 1
           fi
-  deploy:
+  # No VPS secrets. Only the operator-pinned policy executes in this job.
+  admission:
     needs: [validation, activation]
-    if: github.event_name == 'push' && github.ref == 'refs/heads/develop' && github.repository == 'tracktorist237/hockey-planner'
+    if: >-
+      github.event_name == 'push' && github.ref == 'refs/heads/develop' && github.repository == 'tracktorist237/hockey-planner' &&
+      (vars.HP95_STAGING_AUTODEPLOY == 'native-rules-v1' || vars.HP95_STAGING_AUTODEPLOY == 'verify-native-v1')
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    permissions:
+      contents: read
+      actions: read
+      checks: read
+      pull-requests: read
+      security-events: read
+    environment:
+      name: hp95-admission
+      deployment: false
+    outputs:
+      receipt: ${{ steps.verify.outputs.receipt }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: ${{ vars.HP95_POLICY_SHA }}
+          persist-credentials: false
+      - name: Read rule evaluations for this repository only
+        id: app
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
+        with:
+          app-id: '6445250'
+          private-key: ${{ secrets.HP95_APP_PRIVATE_KEY }}
+          owner: tracktorist237
+          repositories: hockey-planner
+          permission-administration: read
+      - name: Verify the exact merge against GitHub's rule evaluation
+        id: verify
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RULES_TOKEN: ${{ steps.app.outputs.token }}
+          APP_SLUG: ${{ steps.app.outputs.app-slug }}
+          HP93_APPROVED_HEAD: ${{ vars.HP93_APPROVED_HEAD }}
+          HP95_STAGING_AUTODEPLOY: ${{ vars.HP95_STAGING_AUTODEPLOY }}
+          HP95_POLICY_SHA: ${{ vars.HP95_POLICY_SHA }}
+          HP95_REVIEWER_ID: ${{ vars.HP95_REVIEWER_ID }}
+          HP95_RULESET_ID: ${{ vars.HP95_RULESET_ID }}
+        run: python3 -B scripts/quality/native_admission.py
+
+  deploy:
+    needs: [validation, activation, admission]
+    if: >-
+      (!cancelled()) && github.event_name == 'push' && github.ref == 'refs/heads/develop' && github.repository == 'tracktorist237/hockey-planner' &&
+      needs.validation.result == 'success' && needs.activation.result == 'success' &&
+      ((vars.HP95_STAGING_AUTODEPLOY == '' && needs.admission.result == 'skipped') ||
+      (vars.HP95_STAGING_AUTODEPLOY == 'native-rules-v1' && needs.admission.result == 'success' && needs.admission.outputs.receipt != ''))
+    permissions:
+      contents: read
+      actions: read
+      checks: read
+      pull-requests: read
+      security-events: read
     runs-on: ubuntu-latest
     environment: staging-smoke
     timeout-minutes: 130
 
     steps:
-      - name: Require separate operator activation for exact source
+      - name: Require exactly one staging authorization mode
         env:
           EXPECTED_SHA: ${{ github.sha }}
           HP93_APPROVED_HEAD: ${{ vars.HP93_APPROVED_HEAD }}
           HP95_STAGING_AUTODEPLOY: ${{ vars.HP95_STAGING_AUTODEPLOY }}
+          HP95_RECEIPT: ${{ needs.admission.outputs.receipt }}
         shell: bash
         run: |
           set -euo pipefail
-          test -z "$HP95_STAGING_AUTODEPLOY"
           [[ "$EXPECTED_SHA" =~ ^[0-9a-f]{40}$ && "$EXPECTED_SHA" != 0000000000000000000000000000000000000000 ]]
-          test "$HP93_APPROVED_HEAD" = "$EXPECTED_SHA"
+          if [[ "$HP95_STAGING_AUTODEPLOY" == native-rules-v1 ]]; then
+            [[ -z "${HP93_APPROVED_HEAD:-}" && "$HP95_RECEIPT" =~ ^sha256:[0-9a-f]{64}$ ]]
+          else
+            test -z "$HP95_STAGING_AUTODEPLOY"
+            test -z "${HP95_RECEIPT:-}"
+            test "$HP93_APPROVED_HEAD" = "$EXPECTED_SHA"
+          fi
       - uses: actions/checkout@v4
         with:
           ref: ${{ github.sha }}
@@ -79,6 +149,11 @@ jobs:
           EXPECTED_SHA: ${{ github.sha }}
           HP93_APPROVED_HEAD: ${{ vars.HP93_APPROVED_HEAD }}
           HP95_STAGING_AUTODEPLOY: ${{ vars.HP95_STAGING_AUTODEPLOY }}
+          HP95_POLICY_SHA: ${{ vars.HP95_POLICY_SHA }}
+          HP95_REVIEWER_ID: ${{ vars.HP95_REVIEWER_ID }}
+          HP95_RULESET_ID: ${{ vars.HP95_RULESET_ID }}
+          HP95_RECEIPT: ${{ needs.admission.outputs.receipt }}
+          GH_TOKEN: ${{ vars.HP95_STAGING_AUTODEPLOY == 'native-rules-v1' && github.token || '' }}
           VPS_HOST: ${{ secrets.VPS_HOST }}
           VPS_USER: ${{ secrets.VPS_USER }}
           VPS_SSH_KEY: ${{ secrets.VPS_SSH_KEY }}
@@ -87,7 +162,8 @@ jobs:
   smoke:
     name: Frontend post-deploy staging verification
     needs: deploy
-    if: github.event_name == 'push' && github.ref == 'refs/heads/develop' && github.repository == 'tracktorist237/hockey-planner'
+    if: >-
+      (!cancelled()) && needs.deploy.result == 'success' && github.event_name == 'push' && github.ref == 'refs/heads/develop' && github.repository == 'tracktorist237/hockey-planner'
     environment: staging-smoke
     runs-on: ubuntu-latest
     timeout-minutes: 20

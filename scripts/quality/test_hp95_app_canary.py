@@ -72,9 +72,26 @@ class AppCanaryTests(unittest.TestCase):
             self.assertNotIn(value, str(self.workflow))
         for path in WORKFLOWS.iterdir():
             if path != FILE and path.suffix in ('.yml', '.yaml'):
-                other = path.read_text(encoding='utf-8').lower()
-                for value in ('hp95-admission', 'hp95_app_private_key', FILE.name):
-                    self.assertNotIn(value, other, path)
+                raw = path.read_text(encoding='utf-8')
+                self.assertNotIn(FILE.name, raw.lower(), path)
+                if path.name == 'deploy-staging-vps.yml':
+                    # The only additional consumer is the protected rules reader.
+                    # Its token must never inherit the canary's checks write scope.
+                    workflow = yaml.safe_load(raw)
+                    self.assertEqual(workflow[True], {'push': {'branches': ['develop']}})
+                    reader = workflow['jobs']['admission']
+                    self.assertEqual(reader['environment'], {'name': 'hp95-admission', 'deployment': False})
+                    expected = dict(self.mint['with'])
+                    del expected['permission-checks']
+                    expected['permission-administration'] = 'read'
+                    self.assertEqual(reader['steps'][1]['uses'], self.mint['uses'])
+                    self.assertEqual(reader['steps'][1]['with'], expected)
+                    self.assertEqual(raw.lower().count('hp95_app_private_key'), 1)
+                    self.assertEqual(raw.lower().count('hp95-admission'), 1)
+                    self.assertEqual(str(reader).count('secrets.'), 1)
+                else:
+                    for value in ('hp95-admission', 'hp95_app_private_key'):
+                        self.assertNotIn(value, raw.lower(), path)
 
     @staticmethod
     def shell(script, **env):

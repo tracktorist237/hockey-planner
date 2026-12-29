@@ -101,8 +101,13 @@ class GitHub:
 
 
 def context(expected, env, event):
-    sha(expected)
     require(env.get(SWITCH) == ENABLED)
+    push_context(expected, env, event)
+
+
+def push_context(expected, env, event):
+    """Common push identity. Callers must check their own explicit mode first."""
+    sha(expected)
     require(env.get('GITHUB_REPOSITORY') == REPOSITORY)
     require(env.get('GITHUB_EVENT_NAME') == 'push')
     require(env.get('GITHUB_REF') == 'refs/heads/develop')

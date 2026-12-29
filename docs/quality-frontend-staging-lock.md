@@ -2,9 +2,9 @@
 
 The [manual staging run after PR #30](https://github.com/tracktorist237/hockey-planner/actions/runs/52143483529/attempts/2)
 completed deploy and HP-75. This is historical evidence for that SHA only.
-[HP-95 diagnostics](quality-automatic-staging.md) do not authorize deployment.
-Leave `HP95_STAGING_AUTODEPLOY` unset. A nonempty value blocks the manual
-workflow before checkout and again before the transport reads credentials.
+For manual deployment leave `HP95_STAGING_AUTODEPLOY` unset.
+[HP-95 staging modes](quality-automatic-staging.md) require a separate
+owner decision. All delivery paths use the same lock and recovery protocol.
 
 ## Shared protocol and compatibility
 
@@ -50,7 +50,7 @@ its environment secrets available. Environment approval happens **before** the
 deploy job's first step, not after the SHA check. See
 [GitHub environment semantics](https://docs.github.com/en/actions/reference/workflows-and-actions/deployments-and-environments).
 
-The first deploy step has no secret bindings and requires the operator-controlled
+In manual mode the first deploy step has no secret bindings and requires the operator-controlled
 repository variable `HP93_APPROVED_HEAD` to equal the exact develop source SHA.
 Only after that succeeds can checkout/setup and the SSH step run; only the SSH
 step binds connection secrets to its process environment. Environment approval
@@ -163,23 +163,13 @@ release. Never infer current VPS readiness from a previous successful run.
    After completion the owner should clear the one-release SHA authorization to
    prevent reusing it in a later rerun; this task changes no settings.
 
-## Future continuous staging — design only
+## Optional continuous staging
 
-A successful first smoke does not enable unattended staging. Every new develop
-SHA still requires `HP93_APPROVED_HEAD`, and `staging-smoke` still has its existing
-manual environment protection. Do not remove either gate as part of first release.
-
-After that smoke, separately agree and review an equivalent persistent admission
-policy: owner-controlled one-time activation with a revocable kill switch, trusted
-protected-develop events and exact source pinning, green mandatory CI/security and
-independent change review, and shared lock/barrier participation by every writer.
-Explicitly decide how deploy and smoke environment approvals work without a
-per-release manual action; this requires separate owner agreement and settings/code
-review, rather than bypassing reviewers. Retain protected credential scope, strict
-host pinning, validation → deploy → smoke, sanitized evidence and fail-closed
-recovery. Backend HP-92 activation is a separate dependency, never implicit in a
-frontend smoke. Implement/test that agreed policy in a separate scoped change;
-this PR neither chooses an automatic approval mechanism nor activates a conveyor.
+Follow the [HP-95 admission and rollback procedure](quality-automatic-staging.md)
+for a separately authorized trial. Native mode requires a verified decision
+from this workflow run and rechecks the merge before accessing SSH settings.
+Keep both environment protections and all prerequisites below. A frontend
+release never authorizes backend HP-92 activation.
 
 ## Operator prerequisites to verify before release
 

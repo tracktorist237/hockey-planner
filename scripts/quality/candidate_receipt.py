@@ -1,8 +1,7 @@
-"""HP-95 read-only rehearsal. No issuer, check writer, deploy entry point or secrets.
+"""HP-95 candidate reconstruction and offline attestation experiment.
 
-Build the same attestation subject on both sides of a merge. REST associations
-are deliberately NOT the source of the candidate. A matching record still cannot
-establish GitHub's native comparison policy. staging_admission.verify stays closed.
+Only candidate() is shared with native admission. This module cannot establish
+GitHub's native comparison policy or authorize a deployment on its own.
 """
 from dataclasses import dataclass
 import hashlib
@@ -101,6 +100,7 @@ def candidate(api, pr, policy, before):
     native = one([r for r in checks if r['name'] == 'CodeQL' and r['app']['id'] == 57789])
     require(native['app']['slug'] == 'github-advanced-security' and native['head_sha'] == head)
     require(native['status'] == 'completed' and native['conclusion'] == 'success')
+    positive(native['id'])
     require(timestamp(security_jobs['CodeQL']['started_at']) <= timestamp(native['started_at'])
             <= timestamp(native['completed_at']) <= before)
     finished = max(timestamp(job['completed_at']) for job in
