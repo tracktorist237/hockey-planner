@@ -43,6 +43,7 @@ import {
 } from "src/api/admin";
 import { CreateUpdateInstructionArticleRequest, InstructionArticleDto } from "src/api/instructions";
 import { broadcastPush, PushBroadcastResult } from "src/api/push";
+import { AdminDashboardStats } from "src/components/AdminDashboardStats";
 import { NotificationBell } from "src/components/NotificationBell";
 import { APP_VERSION } from "src/config/version";
 import { useAuth } from "src/hooks/useAuth";
@@ -580,16 +581,6 @@ export function AdminPage() {
     }
   };
 
-  const metricCards = dashboard
-    ? [
-        ["Пользователи", dashboard.totalUsers],
-        ["Команды", dashboard.totalTeams],
-        ["Мероприятия", dashboard.totalEvents],
-        ["За 7 дней", dashboard.eventsLast7Days],
-        ["Активные push", dashboard.activePushSubscriptions],
-        ["Открытые обращения", dashboard.openReports],
-      ]
-    : [];
   const userTotalPages = users ? Math.max(1, Math.ceil(users.total / users.pageSize)) : 1;
   const userFirstItem = users && users.total > 0 ? (users.page - 1) * users.pageSize + 1 : 0;
   const userLastItem = users ? Math.min(users.page * users.pageSize, users.total) : 0;
@@ -656,14 +647,7 @@ export function AdminPage() {
 
         {tab === "dashboard" && dashboard && (
           <>
-            <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(145px, 1fr))", gap: 10 }}>
-              {metricCards.map(([label, value]) => (
-                <div key={label} style={cardStyle}>
-                  <div style={{ color: "var(--hp-muted)", fontSize: 13, marginBottom: 6 }}>{label}</div>
-                  <div style={{ color: "var(--hp-heading)", fontSize: 28, fontWeight: 900 }}>{value}</div>
-                </div>
-              ))}
-            </div>
+            <AdminDashboardStats dashboard={dashboard} />
             <div style={{ ...cardStyle, display: "grid", gap: 10 }}>
               <h2 style={{ margin: 0, fontSize: 18, color: "var(--hp-heading)" }}>Состояние сервиса</h2>
               <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(180px, 1fr))", gap: 10 }}>
