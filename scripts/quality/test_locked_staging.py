@@ -222,13 +222,16 @@ class WorkflowTests(unittest.TestCase):
         jobs = [dict(name=name, head_sha=HEAD, status='completed', run_attempt=1, conclusion='success')
                 for name in ('guard', 'admission', 'deploy', 'smoke')]
 
-        def passes():
+        def passes(total=None):
             (self.root / 'run').write_text(json.dumps(run))
-            (self.root / 'jobs').write_text(json.dumps(dict(total_count=len(jobs), jobs=jobs)))
+            (self.root / 'jobs').write_text(json.dumps(dict(total_count=total or len(jobs), jobs=jobs)))
             stub = 'gh() { if [[ "$2" == */91 ]]; then cat run; elif [[ "$2" == */91/attempts/1/jobs ]]; then cat jobs; else return 1; fi; }'
             return self.shell('await-controller', stub).returncode == 0
 
         self.assertTrue(passes())
+        self.assertFalse(passes(total=5))
+        with patch.dict(self.env, MODE='unexpected'):
+            self.assertFalse(passes())
         for data, key, wrong in [(run, 'head_sha', SOURCE), (run, 'run_attempt', 2),
                                  (run, 'id', 92), (run, 'conclusion', 'failure'),
                                  (jobs[2], 'conclusion', 'skipped'), (jobs[3], 'conclusion', 'failure'),

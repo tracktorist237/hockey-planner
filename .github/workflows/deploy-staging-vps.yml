@@ -138,13 +138,17 @@ jobs:
             ' <<< "$run" >/dev/null
             if [[ $(jq -r '.status' <<< "$run") == completed ]]; then
               jq -e '.conclusion == "success"' <<< "$run" >/dev/null
+              case "$MODE" in
+                locked-v1) result=success ;;
+                verify-locked-v1) result=skipped ;;
+                *) exit 1 ;;
+              esac
               gh api "repos/tracktorist237/hockey-planner/actions/runs/$CHILD/attempts/1/jobs" |
-                jq -e --arg mode "$MODE" --arg sha "$POLICY" '
+                jq -e --arg result "$result" --arg sha "$POLICY" '
                   .total_count == 4 and (.jobs | length == 4) and
                   all(.jobs[]; .run_attempt == 1 and .head_sha == $sha and .status == "completed") and
-                  (if $mode == "locked-v1" then "success" elif $mode == "verify-locked-v1" then "skipped" else error("invalid mode") end) as $result |
-                  (reduce .jobs[] as $j ({}; .[$j.name] = $j.conclusion)) ==
-                  {"guard":"success","admission":"success","deploy":$result,"smoke":$result}
+                  ((.jobs | sort_by(.name) | map([.name, .conclusion])) ==
+                    [["admission","success"],["deploy",$result],["guard","success"],["smoke",$result]])
                 ' >/dev/null
               break
             fi
