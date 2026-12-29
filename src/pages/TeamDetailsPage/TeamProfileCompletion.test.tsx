@@ -53,7 +53,7 @@ test("whitespace-only fields and incomplete contacts do not count", () => {
     description: "   ",
     avatarUrl: "\t",
     coverImageUrl: "\n",
-    phones: [{ title: "Капитан", value: "   " }],
+    phones: [{ title: "Капитан", value: "   " }, { title: " ", value: "123" }],
     links: [{ title: " ", value: "https://vk.com/example" }],
     addresses: [{ title: "", value: "Санкт-Петербург" }],
   }));
