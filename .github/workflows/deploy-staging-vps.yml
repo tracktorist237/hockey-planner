@@ -14,53 +14,265 @@ concurrency:
 jobs:
   validation:
     uses: ./.github/workflows/validate.yml
-  deploy:
+  # A repository variable can still be empty in the attempt queued by the merge.
+  # Do not request protected environment approval for an attempt that cannot run.
+  activation:
+    name: Check staging authorization before requesting approval
     needs: validation
+    if: github.event_name == 'push' && github.ref == 'refs/heads/develop' && github.repository == 'tracktorist237/hockey-planner'
     runs-on: ubuntu-latest
+    permissions: {}
+    timeout-minutes: 2
+    steps:
+      - name: Check staging mode and protected source without credentials
+        shell: bash
+        env:
+          EXPECTED_SHA: ${{ github.sha }}
+          HP93_APPROVED_HEAD: ${{ vars.HP93_APPROVED_HEAD }}
+          HP95_STAGING_AUTODEPLOY: ${{ vars.HP95_STAGING_AUTODEPLOY }}
+          HP95_POLICY_SHA: ${{ vars.HP95_POLICY_SHA }}
+          HP95_RULESET_ID: ${{ vars.HP95_RULESET_ID }}
+        run: |
+          set -euo pipefail
+          [[ "$EXPECTED_SHA" =~ ^[0-9a-f]{40}$ && "$EXPECTED_SHA" != 0000000000000000000000000000000000000000 ]]
+          if [[ -n "${HP95_STAGING_AUTODEPLOY:-}" ]]; then
+            [[ "$HP95_STAGING_AUTODEPLOY" == owner-merge-v1 || "$HP95_STAGING_AUTODEPLOY" == verify-owner-merge-v1 ||
+               "$HP95_STAGING_AUTODEPLOY" == locked-v1 || "$HP95_STAGING_AUTODEPLOY" == verify-locked-v1 ]]
+            [[ -z "${HP93_APPROVED_HEAD:-}" && "$GITHUB_RUN_ATTEMPT" == 1 && "$GITHUB_REF_PROTECTED" == true ]]
+            [[ "$GITHUB_ACTOR_ID" == 74918383 && "$GITHUB_TRIGGERING_ACTOR" == tracktorist237 && -z "${RUNNER_DEBUG:-}" ]]
+            [[ "$HP95_POLICY_SHA" =~ ^[0-9a-f]{40}$ && "$HP95_POLICY_SHA" != 0000000000000000000000000000000000000000 ]]
+            [[ "$HP95_RULESET_ID" =~ ^[1-9][0-9]{0,18}$ ]]
+            # Reject an unprepared push before asking for either protected environment.
+            python3 -I -B - "$GITHUB_EVENT_PATH" "$EXPECTED_SHA" <<'PY'
+          import json, re, sys
+          with open(sys.argv[1], encoding='utf-8') as stream:
+              event = json.load(stream)
+          commit = event.get('head_commit') or {}
+          if (commit.get('id') != sys.argv[2] or event.get('forced') is not False or
+                  not re.fullmatch(r'Merge pull request #[1-9][0-9]* from tracktorist237/[^\n]+\n\n[^\n]+ \[HP95:[1-9][0-9]*:[\w-]{43}\]\n?',
+                                   commit.get('message', ''), re.ASCII)):
+              sys.exit('::error::Missing the prepared owner merge. Staging remains locked.')
+          PY
+            exit 0
+          fi
+          if [[ "${HP93_APPROVED_HEAD:-}" != "$EXPECTED_SHA" ]]; then
+            {
+              echo '### Staging is awaiting authorization'
+              echo 'No staging environment or SSH access was requested.'
+              printf 'Confirm that `%s` is still the reviewed merge at the tip of `develop`.\n\n' "$EXPECTED_SHA"
+              echo 'After [operator checks](https://github.com/tracktorist237/hockey-planner/blob/develop/docs/quality-frontend-staging-lock.md), set [HP93_APPROVED_HEAD](https://github.com/tracktorist237/hockey-planner/settings/variables/actions) to that SHA and select **Re-run failed jobs** on this run.'
+              echo 'Do not retry a stale revision or an uncertain deployment.'
+            } >> "$GITHUB_STEP_SUMMARY"
+            echo '::error::This attempt lacks exact staging authorization. See the run summary.'
+            exit 1
+          fi
+  # Only this checkout-free step can dispatch. GitHub returns the exact child
+  # ID. No polling by branch / timestamp and no retry of an uncertain write.
+  dispatch:
+    name: Dispatch HP95 controller
+    needs: [validation, activation]
+    if: >-
+      github.event_name == 'push' && github.ref == 'refs/heads/develop' && github.repository == 'tracktorist237/hockey-planner' &&
+      (vars.HP95_STAGING_AUTODEPLOY == 'verify-locked-v1' || vars.HP95_STAGING_AUTODEPLOY == 'locked-v1')
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    permissions:
+      actions: write
+    outputs:
+      child: ${{ steps.request.outputs.child }}
+    steps:
+      - name: Request the pinned workflow once
+        id: request
+        env:
+          GH_TOKEN: ${{ github.token }}
+          POLICY: ${{ vars.HP95_POLICY_SHA }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_RUN_ATTEMPT" == 1 && "$GITHUB_REPOSITORY_ID" == 1146646574 && -z "${RUNNER_DEBUG:-}" ]]
+          [[ "$GITHUB_WORKFLOW_REF" == "tracktorist237/hockey-planner/.github/workflows/deploy-staging-vps.yml@refs/heads/develop" ]]
+          [[ "$GITHUB_SHA" == "$GITHUB_WORKFLOW_SHA" && "$POLICY" =~ ^[0-9a-f]{40}$ ]]
+          jq -e --arg sha "$GITHUB_SHA" '
+            .ref == "refs/heads/develop" and .after == $sha and (.before | test("^[0-9a-f]{40}$")) and
+            .forced == false and .created == false and .deleted == false and
+            .sender.id == 74918383 and .sender.type == "User" and .sender.login == "tracktorist237" and
+            .repository.id == 1146646574 and .repository.full_name == "tracktorist237/hockey-planner"
+          ' "$GITHUB_EVENT_PATH" >/dev/null
+          data=$(jq -cn --arg ref "hp95-$POLICY" --arg parent "$GITHUB_RUN_ID" --arg source "$GITHUB_SHA" \
+            '{ref:$ref, inputs:{parent:$parent, source:$source}}')
+          child=$(curl --fail --silent --show-error --max-time 60 --request POST \
+            -H "Authorization: Bearer $GH_TOKEN" -H 'Accept: application/vnd.github+json' \
+            -H 'Content-Type: application/json' -H 'X-GitHub-Api-Version: 2026-03-10' \
+            --data "$data" https://api.github.com/repos/tracktorist237/hockey-planner/actions/workflows/hp95-controller.yml/dispatches \
+            | jq -er '.workflow_run_id | numbers')
+          [[ "$child" =~ ^[1-9][0-9]{0,18}$ ]]
+          echo "child=$child" >> "$GITHUB_OUTPUT"
+          echo "[HP-95 controller](https://github.com/tracktorist237/hockey-planner/actions/runs/$child)" >> "$GITHUB_STEP_SUMMARY"
+
+  # An in-progress job in this exact push run binds GitHub's response to the
+  # original before SHA and intent. Keep frontend-staging locked through smoke.
+  await-controller:
+    name: HP95 ${{ needs.dispatch.outputs.child }} ${{ github.event.before }} ${{ vars.HP95_STAGING_AUTODEPLOY }}
+    needs: dispatch
+    runs-on: ubuntu-latest
+    timeout-minutes: 190
+    permissions:
+      actions: read
+    steps:
+      - name: Require this controller's first attempt to finish successfully
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CHILD: ${{ needs.dispatch.outputs.child }}
+          POLICY: ${{ vars.HP95_POLICY_SHA }}
+          MODE: ${{ vars.HP95_STAGING_AUTODEPLOY }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_RUN_ATTEMPT" == 1 && "$CHILD" =~ ^[1-9][0-9]{0,18}$ ]]
+          while true; do
+            run=$(gh api "repos/tracktorist237/hockey-planner/actions/runs/$CHILD")
+            jq -e --arg id "$CHILD" --arg sha "$POLICY" '
+              (.id | tostring) == $id and .run_attempt == 1 and .head_sha == $sha and
+              .head_branch == ("hp95-" + $sha) and .event == "workflow_dispatch" and
+              .repository.id == 1146646574 and .path == ".github/workflows/hp95-controller.yml"
+            ' <<< "$run" >/dev/null
+            if [[ $(jq -r '.status' <<< "$run") == completed ]]; then
+              jq -e '.conclusion == "success"' <<< "$run" >/dev/null
+              case "$MODE" in
+                locked-v1) result=success ;;
+                verify-locked-v1) result=skipped ;;
+                *) exit 1 ;;
+              esac
+              gh api "repos/tracktorist237/hockey-planner/actions/runs/$CHILD/attempts/1/jobs" |
+                jq -e --arg result "$result" --arg sha "$POLICY" '
+                  .total_count == 4 and (.jobs | length == 4) and
+                  all(.jobs[]; .run_attempt == 1 and .head_sha == $sha and .status == "completed") and
+                  ((.jobs | sort_by(.name) | map([.name, .conclusion])) ==
+                    [["admission","success"],["deploy",$result],["guard","success"],["smoke",$result]])
+                ' >/dev/null
+              break
+            fi
+            sleep 20
+          done
+
+  # No VPS secrets. Only the operator-pinned policy executes in this job.
+  admission:
+    needs: [validation, activation]
+    if: >-
+      github.event_name == 'push' && github.ref == 'refs/heads/develop' && github.repository == 'tracktorist237/hockey-planner' &&
+      (vars.HP95_STAGING_AUTODEPLOY == 'owner-merge-v1' || vars.HP95_STAGING_AUTODEPLOY == 'verify-owner-merge-v1')
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    permissions:
+      contents: read
+      actions: read
+      checks: read
+      pull-requests: read
+      security-events: read
+    environment:
+      name: hp95-admission
+      deployment: false
+    outputs:
+      receipt: ${{ steps.verify.outputs.receipt }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: ${{ vars.HP95_POLICY_SHA }}
+          persist-credentials: false
+      - name: Read rule evaluations for this repository only
+        id: app
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
+        with:
+          app-id: '6445250'
+          private-key: ${{ secrets.HP95_APP_PRIVATE_KEY }}
+          owner: tracktorist237
+          repositories: hockey-planner
+          permission-administration: read
+      - name: Verify the exact merge against GitHub's rule evaluation
+        id: verify
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RULES_TOKEN: ${{ steps.app.outputs.token }}
+          APP_SLUG: ${{ steps.app.outputs.app-slug }}
+          HP93_APPROVED_HEAD: ${{ vars.HP93_APPROVED_HEAD }}
+          HP95_STAGING_AUTODEPLOY: ${{ vars.HP95_STAGING_AUTODEPLOY }}
+          HP95_POLICY_SHA: ${{ vars.HP95_POLICY_SHA }}
+          HP95_RULESET_ID: ${{ vars.HP95_RULESET_ID }}
+        run: python3 -B scripts/quality/native_admission.py
+
+  deploy:
+    needs: [validation, activation, admission]
+    if: >-
+      (!cancelled()) && github.event_name == 'push' && github.ref == 'refs/heads/develop' && github.repository == 'tracktorist237/hockey-planner' &&
+      needs.validation.result == 'success' && needs.activation.result == 'success' &&
+      ((vars.HP95_STAGING_AUTODEPLOY == '' && needs.admission.result == 'skipped') ||
+      (vars.HP95_STAGING_AUTODEPLOY == 'owner-merge-v1' && needs.admission.result == 'success' && needs.admission.outputs.receipt != ''))
+    permissions:
+      contents: read
+      actions: read
+      checks: read
+      pull-requests: read
+      security-events: read
+    runs-on: ubuntu-latest
+    environment: staging-smoke
+    timeout-minutes: 130
 
     steps:
-      - name: Deploy frontend staging on VPS
-        uses: appleboy/ssh-action@v1.2.0
+      - name: Require exactly one staging authorization mode
+        env:
+          EXPECTED_SHA: ${{ github.sha }}
+          HP93_APPROVED_HEAD: ${{ vars.HP93_APPROVED_HEAD }}
+          HP95_STAGING_AUTODEPLOY: ${{ vars.HP95_STAGING_AUTODEPLOY }}
+          HP95_RECEIPT: ${{ needs.admission.outputs.receipt }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$EXPECTED_SHA" =~ ^[0-9a-f]{40}$ && "$EXPECTED_SHA" != 0000000000000000000000000000000000000000 ]]
+          if [[ "$HP95_STAGING_AUTODEPLOY" == owner-merge-v1 ]]; then
+            [[ -z "${HP93_APPROVED_HEAD:-}" && "$HP95_RECEIPT" =~ ^sha256:[0-9a-f]{64}$ ]]
+          else
+            test -z "$HP95_STAGING_AUTODEPLOY"
+            test -z "${HP95_RECEIPT:-}"
+            test "$HP93_APPROVED_HEAD" = "$EXPECTED_SHA"
+          fi
+      - uses: actions/checkout@v4
         with:
-          host: ${{ secrets.VPS_HOST }}
-          username: ${{ secrets.VPS_USER }}
-          key: ${{ secrets.VPS_SSH_KEY }}
-          script: |
-            set -e
-            cd /opt/hockeyplanner-staging/frontend-src
-            EXPECTED_SHA="${{ github.sha }}"
-            git fetch origin develop
-            test "$(git rev-parse "$EXPECTED_SHA^{commit}")" = "$EXPECTED_SHA"
-            # version:sync modifies tracked manifests. Build an immutable export,
-            # preserving the existing VPS checkout and its generated local changes.
-            BUILD_DIR="$(mktemp -d /opt/hockeyplanner-staging/frontend-build.XXXXXXXX)"
-            trap 'rm -rf -- "$BUILD_DIR"' EXIT
-            git archive "$EXPECTED_SHA" | tar -x -C "$BUILD_DIR"
-            cd "$BUILD_DIR"
-            npm ci
-            npm run version:sync
-            APP_VERSION="$(cat VERSION | tr -d '[:space:]')"
-            APP_BUILD_TIME="$(date -u +"%Y-%m-%dT%H:%M:%SZ")"
-            REACT_APP_API_BASE=/api REACT_APP_VERSION="$APP_VERSION" REACT_APP_BUILD_TIME="$APP_BUILD_TIME" REACT_APP_COMMIT="$EXPECTED_SHA" REACT_APP_DEPLOY_ENV=Staging npm run build
-            # Preserve the bind-mounted directory inode and old hashed assets.
-            # Static publication does not require restarting the shared nginx.
-            mkdir -p /opt/hockeyplanner-staging/frontend/build
-            cp -r "$BUILD_DIR/build/." /opt/hockeyplanner-staging/frontend/build/
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Deploy frontend staging under shared admission protocol
+        env:
+          EXPECTED_SHA: ${{ github.sha }}
+          HP93_APPROVED_HEAD: ${{ vars.HP93_APPROVED_HEAD }}
+          HP95_STAGING_AUTODEPLOY: ${{ vars.HP95_STAGING_AUTODEPLOY }}
+          HP95_POLICY_SHA: ${{ vars.HP95_POLICY_SHA }}
+          HP95_RULESET_ID: ${{ vars.HP95_RULESET_ID }}
+          HP95_RECEIPT: ${{ needs.admission.outputs.receipt }}
+          GH_TOKEN: ${{ vars.HP95_STAGING_AUTODEPLOY == 'owner-merge-v1' && github.token || '' }}
+          VPS_HOST: ${{ secrets.VPS_HOST }}
+          VPS_USER: ${{ secrets.VPS_USER }}
+          VPS_SSH_KEY: ${{ secrets.VPS_SSH_KEY }}
+          STAGING_KNOWN_HOSTS: ${{ secrets.STAGING_KNOWN_HOSTS }}
+        run: python scripts/quality/deploy_frontend_ssh.py --expected-sha "$EXPECTED_SHA"
   smoke:
     name: Frontend post-deploy staging verification
     needs: deploy
-    if: github.event_name == 'push' && github.ref == 'refs/heads/develop' && github.repository == 'tracktorist237/hockey-planner'
+    if: >-
+      (!cancelled()) && needs.deploy.result == 'success' && github.event_name == 'push' && github.ref == 'refs/heads/develop' && github.repository == 'tracktorist237/hockey-planner'
     environment: staging-smoke
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
         with:
+          ref: ${{ github.sha }}
           persist-credentials: false
       - uses: actions/checkout@v4
         with:
           repository: tracktorist237/HockeyPlanner.Backend
-          ref: develop
+          ref: 662df5e4c03902df821385c50c424072a985c0a5 # Reviewed HP-75 helper; never floating backend code.
           fetch-depth: 0
           path: .quality-backend
           persist-credentials: false

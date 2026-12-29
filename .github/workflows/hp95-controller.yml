@@ -1,0 +1,156 @@
+name: HP-95 locked staging controller
+
+on:
+  workflow_dispatch:
+    inputs:
+      parent:
+        description: Original develop push run ID
+        required: true
+        type: string
+      source:
+        description: Exact develop merge SHA
+        required: true
+        type: string
+
+# Never check out a dispatch input. Only the pinned policy and pinned HP-75
+# helper execute here. The remote HP-93 supervisor fetches the verified SHA.
+permissions: {}
+concurrency:
+  group: hp95-controller-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  EXPECTED_SHA: ${{ inputs.source }}
+  HP93_APPROVED_HEAD: ${{ vars.HP93_APPROVED_HEAD }}
+  HP95_STAGING_AUTODEPLOY: ${{ vars.HP95_STAGING_AUTODEPLOY }}
+  HP95_POLICY_SHA: ${{ vars.HP95_POLICY_SHA }}
+  HP95_RULESET_ID: ${{ vars.HP95_RULESET_ID }}
+
+jobs:
+  guard:
+    if: >-
+      github.repository == 'tracktorist237/hockey-planner' && github.event_name == 'workflow_dispatch' &&
+      github.ref == format('refs/heads/hp95-{0}', vars.HP95_POLICY_SHA) && github.sha == vars.HP95_POLICY_SHA &&
+      github.actor == 'github-actions[bot]' && github.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    permissions: &read
+      contents: read
+      actions: read
+      checks: read
+      pull-requests: read
+      security-events: read
+    outputs:
+      receipt: ${{ steps.verify.outputs.receipt }}
+    steps:
+      - &policy
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Verify the dispatch and owner merge before requesting any environment
+        id: verify
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -B scripts/quality/locked_staging.py guard
+
+  admission:
+    needs: guard
+    if: github.run_attempt == 1 && needs.guard.outputs.receipt != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions: *read
+    environment:
+      name: hp95-admission
+      deployment: false
+    outputs:
+      receipt: ${{ steps.verify.outputs.receipt }}
+    steps:
+      - *policy
+      - name: Read rule evaluations for this repository only
+        id: app
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e
+        with:
+          app-id: '6445250'
+          private-key: ${{ secrets.HP95_APP_PRIVATE_KEY }}
+          owner: tracktorist237
+          repositories: hockey-planner
+          permission-administration: read
+      - name: Match the applied rules and recheck all evidence
+        id: verify
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RULES_TOKEN: ${{ steps.app.outputs.token }}
+          APP_SLUG: ${{ steps.app.outputs.app-slug }}
+          HP95_RECEIPT: ${{ needs.guard.outputs.receipt }}
+        run: python3 -B scripts/quality/locked_staging.py admission
+
+  deploy:
+    needs: admission
+    if: github.run_attempt == 1 && vars.HP95_STAGING_AUTODEPLOY == 'locked-v1' && needs.admission.outputs.receipt != ''
+    permissions: *read
+    runs-on: ubuntu-latest
+    timeout-minutes: 130
+    environment: staging-smoke
+    steps:
+      - *policy
+      - name: Recheck controller and source immediately before HP-93
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HP95_RECEIPT: ${{ needs.admission.outputs.receipt }}
+          # Staging-only names. A missing environment entry must never resolve
+          # to the repository credentials used by the production workflow.
+          VPS_HOST: ${{ secrets.HP95_STAGING_VPS_HOST }}
+          VPS_USER: ${{ secrets.HP95_STAGING_VPS_USER }}
+          VPS_SSH_KEY: ${{ secrets.HP95_STAGING_VPS_SSH_KEY }}
+          STAGING_KNOWN_HOSTS: ${{ secrets.STAGING_KNOWN_HOSTS }}
+        run: python3 -B scripts/quality/deploy_frontend_ssh.py --expected-sha "$EXPECTED_SHA"
+
+  smoke:
+    needs: deploy
+    if: github.run_attempt == 1 && needs.deploy.result == 'success' && vars.HP95_STAGING_AUTODEPLOY == 'locked-v1'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    environment: staging-smoke
+    steps:
+      - *policy
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          repository: tracktorist237/HockeyPlanner.Backend
+          ref: 662df5e4c03902df821385c50c424072a985c0a5
+          fetch-depth: 0
+          path: .quality-backend
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with:
+          node-version: '20.20.2'
+          package-manager-cache: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
+        with:
+          python-version: '3.12'
+      - name: Install pinned browser smoke dependencies
+        run: |
+          npm ci --ignore-scripts --no-audit --no-fund
+          ./node_modules/.bin/playwright install --with-deps chromium
+      - name: Verify deployed frontend and staging environment
+        env:
+          STAGING_DIAGNOSTIC_HOST: ${{ secrets.STAGING_DIAGNOSTIC_HOST }}
+          STAGING_DIAGNOSTIC_KEY: ${{ secrets.STAGING_DIAGNOSTIC_KEY }}
+          STAGING_KNOWN_HOSTS: ${{ secrets.STAGING_KNOWN_HOSTS }}
+        run: python .quality-backend/scripts/staging/smoke.py --kind frontend --expected "$EXPECTED_SHA" --backend-repo .quality-backend --frontend-repo . --output staging-smoke
+      - name: Sanitized HTTP and wrapper diagnostics
+        if: always() && hashFiles('staging-smoke/summary.json') != ''
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: frontend-staging-summary
+          path: staging-smoke/summary.json
+          retention-days: 7
+      - name: Sanitized browser failure diagnostics
+        if: always() && hashFiles('staging-smoke/browser/sanitized.ok') != ''
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: frontend-staging-browser
+          path: staging-smoke/browser/
+          retention-days: 7

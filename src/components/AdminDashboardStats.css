@@ -1,0 +1,148 @@
+.hp-stats {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+  min-width: 0;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+
+.hp-stats-card {
+  min-width: 0;
+  padding: 18px;
+  border: 1px solid var(--hp-border);
+  border-radius: 16px;
+  background: var(--hp-surface);
+  color: var(--hp-heading);
+  box-shadow: var(--hp-shadow-sm);
+}
+
+.hp-stats h2 {
+  margin: 0;
+  font-size: 16px;
+}
+
+.hp-stats-users,
+.hp-stats-teams {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 16px;
+}
+
+.hp-stats-users {
+  grid-column: span 2;
+  background: linear-gradient(115deg, #123574, #155da8);
+  color: white;
+  border-color: transparent;
+}
+
+.hp-stats-users a {
+  color: inherit;
+  font-size: 13px;
+  text-underline-offset: 3px;
+}
+
+.hp-stats-total {
+  display: block;
+  margin: 6px 0;
+  font-size: 34px;
+  font-weight: 800;
+  line-height: 1.1;
+}
+
+.hp-stats-users .hp-stats-total {
+  font-size: clamp(32px, 10vw, 40px);
+}
+
+.hp-stats-roster {
+  min-width: 0;
+  font-size: 13px;
+  color: #dcedff;
+}
+
+.hp-stats-jerseys {
+  display: grid;
+  grid-template-columns: repeat(10, minmax(0, 22px));
+  gap: 6px;
+  margin-bottom: 10px;
+}
+
+.hp-stats-jerseys svg {
+  width: 100%;
+}
+
+.hp-stats-teams svg {
+  width: 72px;
+}
+
+.hp-stats-detail {
+  display: flex;
+  gap: 16px;
+  align-items: center;
+  margin-top: 16px;
+}
+
+.hp-stats-ring {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 78px;
+  height: 78px;
+  flex: none;
+}
+
+.hp-stats-ring svg {
+  position: absolute;
+  width: 100%;
+  height: 100%;
+}
+
+.hp-stats-detail dl {
+  margin: 0;
+  flex: 1;
+  font-size: 14px;
+}
+
+.hp-stats-detail dl div {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 4px 8px;
+}
+
+.hp-stats-detail dl div + div {
+  padding-top: 8px;
+  margin-top: 8px;
+  border-top: 1px solid var(--hp-border);
+}
+
+.hp-stats-detail dt {
+  color: var(--hp-text);
+}
+
+.hp-stats-detail dd {
+  margin: 0;
+  font-weight: 800;
+  font-size: 17px;
+}
+
+.hp-stats-key {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  margin-right: 6px;
+}
+
+@media (max-width: 899px) {
+  .hp-stats { grid-template-columns: minmax(0, 1fr); }
+  .hp-stats-users { grid-column: auto; }
+  .hp-stats-card { padding: 14px; }
+  .hp-stats-teams .hp-stats-total { font-size: 30px; margin-bottom: 0; }
+  .hp-stats-teams svg { width: 52px; }
+  .hp-stats-detail { margin-top: 10px; }
+  .hp-stats-jerseys { gap: 4px; }
+}

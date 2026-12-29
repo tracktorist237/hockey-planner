@@ -188,8 +188,8 @@ def verify_workflow(workflow):
     assert events["schedule"] == [{"cron": "23 7 * * 1"}]
     assert workflow["permissions"] == {"contents": "read"}
     assert set(workflow) <= {"name", "on", True, "permissions", "concurrency", "jobs"}
-    assert set(workflow["jobs"]) == {"dependencies", "codeql"}
     backend = (ROOT / "HockeyPlanner.Backend.sln").exists()
+    assert set(workflow["jobs"]) == ({"dependencies", "codeql"} if backend else {"dependencies", "codeql", "candidate"})
     kind = "backend" if backend else "frontend"
     repo = "tracktorist237/" + ("HockeyPlanner.Backend" if backend else "hockey-planner")
     allowed_commands = {
@@ -200,6 +200,21 @@ def verify_workflow(workflow):
     if not backend:
         allowed_commands.add("npm ci --ignore-scripts --no-audit --no-fund")
     for role, job in workflow["jobs"].items():
+        if role == "candidate":
+            assert job == {
+                "if": "github.event_name == 'pull_request' && github.repository == 'tracktorist237/hockey-planner' "
+                      "&& github.base_ref == 'develop' && startsWith(github.ref, 'refs/pull/') "
+                      "&& github.event.pull_request.head.repo.id == github.event.repository.id",
+                "needs": ["dependencies", "codeql"],
+                "permissions": {"contents": "read", "security-events": "read"},
+                "uses": "./.github/workflows/pr-candidate.yml",
+                "with": {"sarif-id": "${{ needs.codeql.outputs.sarif-id }}"},
+            }
+            continue
+        if role == "codeql" and not backend:
+            job = copy.deepcopy(job)
+            assert job.pop("outputs", None) == {"sarif-id": "${{ steps.analyze.outputs.sarif-id }}"}
+            assert job["steps"][-1].pop("id", None) == "analyze"
         assert set(job) <= {"name", "if", "runs-on", "timeout-minutes", "permissions", "steps"}
         assert job["runs-on"] == "ubuntu-latest" and 0 < job["timeout-minutes"] <= 30
         expected_permissions = {"contents": "read"}
@@ -234,7 +249,7 @@ def verify_workflow(workflow):
             inputs = step.get("with", {})
             if action == "actions/checkout":
                 assert inputs == {"persist-credentials": False,
-                    "ref": "${{ github.event_name == 'pull_request' && github.sha || 'develop' }}"}
+                    "ref": "${{ github.sha }}"}
             elif action == "actions/upload-artifact":
                 assert role == "dependencies"
                 assert set(inputs) == {"name", "path", "retention-days"}
@@ -270,9 +285,33 @@ class SecurityWorkflowTests(unittest.TestCase):
     def test_workflow_safety_and_event_ref_matrix(self):
         verify_workflow(self.workflow())
 
+    def test_candidate_workflow_is_read_only_without_deploy_or_secret_inputs(self):
+        workflow = yaml.safe_load((ROOT / ".github/workflows/pr-candidate.yml").read_text())
+        self.assertEqual(set(workflow), {"name", True, "permissions", "jobs"})
+        self.assertEqual(workflow[True], {"workflow_call": {"inputs": {"sarif-id": {"type": "string", "required": True}}}})
+        self.assertEqual(workflow["permissions"], {"contents": "read", "security-events": "read"})
+        self.assertEqual(set(workflow["jobs"]), {"compare"})
+        job = workflow["jobs"]["compare"]
+        self.assertEqual(set(job), {"name", "runs-on", "timeout-minutes", "steps"})
+        self.assertEqual(job["runs-on"], "ubuntu-latest")
+        self.assertTrue(0 < job["timeout-minutes"] <= 5)
+        checkout, verify = job["steps"]
+        self.assertEqual(checkout, {
+            "uses": "actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803",
+            "with": {"ref": "${{ github.sha }}", "persist-credentials": False}})
+        self.assertEqual(set(verify), {"name", "env", "run"})
+        self.assertEqual(verify["run"], "python3 -B scripts/quality/pr_candidate.py")
+        self.assertEqual(verify["env"], {"GH_TOKEN": "${{ github.token }}", "SARIF_ID": "${{ inputs.sarif-id }}"})
+        self.assertNotIn("secrets.", json.dumps(workflow).lower())
+
     def test_safety_mutations_are_rejected(self):
         original = self.workflow()
         mutations = [
+            lambda w: w["jobs"]["candidate"].update(needs=["dependencies"]),
+            lambda w: w["jobs"]["candidate"].update(permissions={"security-events": "write"}),
+            lambda w: w["jobs"]["candidate"].update(secrets="inherit"),
+            lambda w: w["jobs"]["candidate"].update({"if": "always()"}),
+            lambda w: w["jobs"]["codeql"].update(outputs={"sarif-id": "fixed"}),
             lambda w: w.update(permissions={"contents": "write"}),
             lambda w: w["jobs"]["dependencies"].update(permissions={"contents": "read", "security-events": "write"}),
             lambda w: w["jobs"]["codeql"].update(permissions={"contents": "write", "security-events": "write"}),

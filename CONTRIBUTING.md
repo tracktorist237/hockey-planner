@@ -66,6 +66,17 @@ SHA and verdict. A draft can say review is pending, but self-review is never
 independent approval. This evidence is procedural, not a fabricated required
 status check or a second human GitHub approval.
 
+[HP-93 manual staging](docs/quality-frontend-staging-lock.md) is the default.
+When the owner has activated [HP-95](docs/quality-automatic-staging.md), the
+coordinator prepares the eligible PR after green CI and an independent
+read-only APPROVE. Publish the exact report via the Codex connector, read it
+back, append the generated report reference to the title and verify the
+current head, base and candidate again. Only mark ready under the owner's
+standing authorization after resolving all findings. Never synthesize a
+verdict. The owner reviews the linked evidence and uses **Create a merge
+commit** with the default message. The merge is the staging decision.
+An existing formal GitHub approval requirement always remains in force.
+
 ## Local verification and contracts
 
 For runtime changes run focused tests, full Jest and production build:
@@ -106,8 +117,8 @@ If admin API/CLI credentials are unavailable, do not work around access. Report
 1. Repository **Settings -> Branches**: inspect existing protections/rulesets;
    edit the matching rule or choose **Add classic branch protection rule**.
    Pattern: exactly `develop`. Do not edit master rules.
-2. Enable **Require a pull request before merging**. Leave **Require approvals**
-   unchecked so a second human reviewer does not block solo development.
+2. Require a pull request before merging. Preserve all existing formal approval
+   requirements. HP-95 adds no second GitHub account requirement of its own.
 3. Enable **Require status checks to pass before merging**; select
    `validation / Frontend quality gate` from GitHub Actions. Enable **Require
    branches to be up to date before merging**. If missing, wait for the real
@@ -127,9 +138,10 @@ rules. These docs and the template do not enable GitHub protection themselves.
 PR validation uses `pull_request`, read-only contents permissions, no staging
 environment and no staging secrets. Never introduce `pull_request_target` to
 execute untrusted code with privileged credentials. Task branch pushes do not
-deploy. Develop pushes run validation -> deploy (`needs: validation`) -> HP-75
-smoke (`needs: deploy`), with protected `staging-smoke` diagnostics secrets.
-Both prerequisites must succeed; do not bypass them with `always()`.
+deploy. Develop pushes require validation and a credential-free activation
+check. Native mode adds a mandatory admission job. A verification-only run
+skips both deploy and smoke. HP-75 smoke requires a successful deploy and
+uses the protected `staging-smoke` diagnostics secrets.
 
 Each repository's smoke checks its own SHA, not the other repository's SHA.
 See [staging smoke](docs/quality-staging-smoke.md). Master/production workflow

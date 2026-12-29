@@ -1,0 +1,136 @@
+name: HP-95 App connection test
+
+# No inputs, checkout, PR trigger or deployment. This job can only publish
+# a neutral diagnostic on the already merged develop tip.
+on:
+  workflow_dispatch:
+
+permissions: {}
+concurrency:
+  group: hp95-app-canary
+  cancel-in-progress: false
+
+jobs:
+  scope:
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Require a fresh owner dispatch from protected develop
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$GITHUB_EVENT_NAME" = workflow_dispatch
+          test "$GITHUB_REPOSITORY" = tracktorist237/hockey-planner
+          test "$GITHUB_REPOSITORY_ID" = 1146646574
+          test "$GITHUB_REPOSITORY_OWNER_ID" = 74918383
+          test "$GITHUB_ACTOR_ID" = 74918383
+          test "$GITHUB_TRIGGERING_ACTOR" = tracktorist237
+          test "$GITHUB_REF" = refs/heads/develop
+          test "$GITHUB_REF_PROTECTED" = true
+          test "$GITHUB_WORKFLOW_REF" = "$GITHUB_REPOSITORY/.github/workflows/hp95-app-canary.yml@$GITHUB_REF"
+          test "$GITHUB_WORKFLOW_SHA" = "$GITHUB_SHA"
+          [[ "$GITHUB_SHA" =~ ^[0-9a-f]{40}$ && "$GITHUB_SHA" != 0000000000000000000000000000000000000000 ]]
+          test "$GITHUB_RUN_ATTEMPT" = 1
+          test -z "${RUNNER_DEBUG:-}"
+
+  probe:
+    needs: scope
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    environment:
+      name: hp95-admission
+      deployment: false
+    steps:
+      - name: Recheck the tip after environment approval, before using the App
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$GITHUB_RUN_ATTEMPT" = 1
+          test -z "${RUNNER_DEBUG:-}"
+          gh api --hostname github.com repos/tracktorist237/hockey-planner/branches/develop |
+            jq -e --arg sha "$GITHUB_SHA" '.protected == true and .name == "develop" and .commit.sha == $sha' >/dev/null
+
+      - name: Create a short-lived token for frontend checks only
+        id: app
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
+        with:
+          app-id: '6445250'
+          private-key: ${{ secrets.HP95_APP_PRIVATE_KEY }}
+          owner: tracktorist237
+          repositories: hockey-planner
+          permission-checks: write
+
+      - name: Create and read back one neutral check
+        shell: python3 -I -B {0}
+        env:
+          APP_SLUG: ${{ steps.app.outputs.app-slug }}
+          APP_TOKEN: ${{ steps.app.outputs.token }}
+          REF_TOKEN: ${{ github.token }}
+        run: |
+          import http.client
+          import json
+          import os
+          import re
+
+          repo = 'tracktorist237/hockey-planner'
+          root = '/repos/' + repo
+          slug = 'hp-admission-1146646574'
+          sha = os.environ['GITHUB_SHA']
+          run = os.environ['GITHUB_RUN_ID']
+
+          def require(condition):
+              if not condition:
+                  raise ValueError()
+
+          # Fixed HTTPS origin. No redirects, write retries or raw API output.
+          def api(path, *, ref=False, payload=None):
+              token = os.environ['REF_TOKEN' if ref else 'APP_TOKEN']
+              require(token)
+              headers = {'Authorization': 'Bearer ' + token, 'User-Agent': 'hp95-app-canary',
+                         'Accept': 'application/vnd.github+json', 'Content-Type': 'application/json'}
+              conn = http.client.HTTPSConnection('api.github.com', timeout=15)
+              try:
+                  body = None if payload is None else json.dumps(payload)
+                  conn.request('GET' if body is None else 'POST', path, body=body, headers=headers)
+                  response = conn.getresponse()
+                  require(response.status == (200 if body is None else 201))
+                  return json.loads(response.read(1048576))
+              finally:
+                  conn.close()
+
+          def current_tip():
+              branch = api(root + '/branches/develop', ref=True)
+              require(branch['name'] == 'develop' and branch['protected'] is True)
+              require(branch['commit']['sha'] == sha)
+
+          stage = 'App identity and repository scope'
+          try:
+              require(os.environ['APP_SLUG'] == slug and re.fullmatch('[1-9][0-9]*', run))
+              scope = api('/installation/repositories?per_page=2')
+              require(scope['total_count'] == 1)
+              target, = scope['repositories']
+              require(target['id'] == 1146646574 and target['full_name'] == repo)
+              stage = 'develop tip before publication'
+              current_tip()
+              expected = {'name': 'hp95/app-canary', 'head_sha': sha, 'status': 'completed',
+                          'conclusion': 'neutral', 'external_id': 'hp95-canary-' + run}
+              path = root + '/check-runs'
+              stage = 'publication or readback. Inspect checks before any new dispatch'
+              created = api(path, payload={**expected, 'output': {
+                  'title': 'HP-95 App connectivity only',
+                  'summary': 'Diagnostic only. This check grants no merge or staging approval.'}})
+              check_id = created['id']
+              require(type(check_id) is int and check_id > 0)
+              saved = api(path + '/' + str(check_id))
+              for check in (created, saved):
+                  require(check['id'] == check_id and check['app']['id'] == 6445250)
+                  require(check['app']['slug'] == slug)
+                  require(all(check[key] == value for key, value in expected.items()))
+              current_tip()
+          except Exception:
+              raise SystemExit('HP-95 canary failed at ' + stage) from None
+          print(f'Diagnostic only. App 6445250, neutral check {check_id}, develop {sha}.')
