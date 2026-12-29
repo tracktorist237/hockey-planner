@@ -176,7 +176,7 @@ below for the replacement control have passed. Stop if anything is unknown.
    [hp95-admission](https://github.com/tracktorist237/hockey-planner/settings/environments/32497778120/edit)
    and [staging-smoke](https://github.com/tracktorist237/hockey-planner/settings/environments/23056228546/edit)
    with exactly the locked **branch**. No tags, wildcards, develop, bypass
-   or environment variable overrides. Preserve secret separation. Verify
+   or environment variable overrides. Preserve secret separation (below). Verify
    both saved filters, the branch lock and the reviewed workflow inventory
    before replacing the reviewer requirement. Never allow all branches.
 5. In [Actions variables](https://github.com/tracktorist237/hockey-planner/settings/variables/actions)
@@ -191,6 +191,28 @@ below for the replacement control have passed. Stop if anything is unknown.
    authorization switch to `locked-v1`. Require another eligible feature
    merge with automatic deployment and successful HP-75 before closing HP-95.
    A new policy revision requires fresh review and a new locked branch.
+
+### Credential boundary for the locked controller
+
+Before removing reviewers, verify secret **names and scopes** with the
+administrator. The App key belongs only to `hp95-admission`. The diagnostic
+pair and `STAGING_KNOWN_HOSTS` belong only to `staging-smoke`. Stop on any
+repository or organization alias for environment secrets. Never expose values.
+
+Before live mode, require `HP95_STAGING_VPS_HOST`, `HP95_STAGING_VPS_USER`
+and `HP95_STAGING_VPS_SSH_KEY` **only** in `staging-smoke`. Preserve the
+reviewed host pin, HP-93 deployment account, shared lock and recovery
+protocol. Require a dedicated staging credential with no production access.
+Verify-only mode needs no SSH credentials. If the prerequisites are missing,
+stay in verification mode and obtain separate operator authorization for
+provisioning. Do not copy or reuse production credentials.
+
+The legacy and production workflows reference the same repository names.
+[GitHub secret precedence](https://docs.github.com/en/actions/reference/security/secrets#naming-your-secrets)
+allows a missing environment entry to resolve to a repository secret. The
+controller uses distinct names and rejects missing values before SSH.
+This change neither migrates credentials nor reduces the scope of existing
+repository secrets. That remains an independent administrative risk.
 
 ## Stop and rollback
 

@@ -246,6 +246,28 @@ class WorkflowTests(unittest.TestCase):
         jobs.pop()
         self.assertFalse(passes())
 
+    def test_controller_cannot_inherit_repository_production_credentials(self):
+        deploy = self.jobs['deploy']
+        mapping = deploy['steps'][-1]['env']
+        for key in ('VPS_HOST', 'VPS_USER', 'VPS_SSH_KEY'):
+            self.assertEqual(mapping[key], '${{ secrets.HP95_STAGING_' + key + ' }}')
+            self.assertNotIn('SECRETS.' + key, str(self.workflow).upper())
+        self.assertEqual(mapping['STAGING_KNOWN_HOSTS'], '${{ secrets.STAGING_KNOWN_HOSTS }}')
+        self.assertEqual(str(deploy).count('secrets.'), 4)
+        # An unset Actions secret resolves to an empty string. Reject each
+        # missing value before writing files or starting any SSH subprocess.
+        for missing in transport.SECRETS:
+            values = {name: 'fixture' for name in transport.SECRETS}
+            values[missing] = ''
+            values[gate.SWITCH] = locked.LIVE
+            with (self.subTest(missing=missing), patch.object(transport.sys, 'platform', 'linux'),
+                  patch.dict(os.environ, values, clear=True),
+                  patch.object(locked, 'recheck') as checked, patch.object(subprocess, 'Popen') as connect):
+                with self.assertRaisesRegex(ValueError, 'Missing connection prerequisite'):
+                    transport.deliver(SOURCE)
+                checked.assert_called_once_with(SOURCE)
+                connect.assert_not_called()
+
     def test_only_trusted_controller_consumes_environments_on_the_locked_ref(self):
         self.assertEqual(set(self.workflow[True]), {'workflow_dispatch'})
         self.assertEqual(set(self.workflow[True]['workflow_dispatch']['inputs']), {'source', 'parent'})

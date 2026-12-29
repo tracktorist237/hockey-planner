@@ -98,9 +98,11 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           HP95_RECEIPT: ${{ needs.admission.outputs.receipt }}
-          VPS_HOST: ${{ secrets.VPS_HOST }}
-          VPS_USER: ${{ secrets.VPS_USER }}
-          VPS_SSH_KEY: ${{ secrets.VPS_SSH_KEY }}
+          # Staging-only names. A missing environment entry must never resolve
+          # to the repository credentials used by the production workflow.
+          VPS_HOST: ${{ secrets.HP95_STAGING_VPS_HOST }}
+          VPS_USER: ${{ secrets.HP95_STAGING_VPS_USER }}
+          VPS_SSH_KEY: ${{ secrets.HP95_STAGING_VPS_SSH_KEY }}
           STAGING_KNOWN_HOSTS: ${{ secrets.STAGING_KNOWN_HOSTS }}
         run: python3 -B scripts/quality/deploy_frontend_ssh.py --expected-sha "$EXPECTED_SHA"
 
