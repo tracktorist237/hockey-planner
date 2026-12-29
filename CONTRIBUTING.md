@@ -66,11 +66,16 @@ SHA and verdict. A draft can say review is pending, but self-review is never
 independent approval. This evidence is procedural, not a fabricated required
 status check or a second human GitHub approval.
 
-Manual staging requires [HP-93 operator approval](docs/quality-frontend-staging-lock.md)
-for the actual develop commit. [HP-95 native staging](docs/quality-automatic-staging.md)
-is off by default. It requires separate owner activation, enforced branch rules
-and an authenticated independent GitHub review on the final head after CI.
-Keep the manual path while a trusted review identity is unavailable.
+[HP-93 manual staging](docs/quality-frontend-staging-lock.md) is the default.
+When the owner has activated [HP-95](docs/quality-automatic-staging.md), the
+coordinator prepares the eligible PR after green CI and an independent
+read-only APPROVE. Publish the exact report via the Codex connector, read it
+back, append the generated report reference to the title and verify the
+current head, base and candidate again. Only mark ready under the owner's
+standing authorization after resolving all findings. Never synthesize a
+verdict. The owner reviews the linked evidence and uses **Create a merge
+commit** with the default message. The merge is the staging decision.
+An existing formal GitHub approval requirement always remains in force.
 
 ## Local verification and contracts
 
@@ -112,9 +117,8 @@ If admin API/CLI credentials are unavailable, do not work around access. Report
 1. Repository **Settings -> Branches**: inspect existing protections/rulesets;
    edit the matching rule or choose **Add classic branch protection rule**.
    Pattern: exactly `develop`. Do not edit master rules.
-2. Enable **Require a pull request before merging**. Leave **Require approvals**
-   unchecked for the manual solo workflow. Verify the independent reviewer
-   prerequisite before any separate HP-95 ruleset activation.
+2. Require a pull request before merging. Preserve all existing formal approval
+   requirements. HP-95 adds no second GitHub account requirement of its own.
 3. Enable **Require status checks to pass before merging**; select
    `validation / Frontend quality gate` from GitHub Actions. Enable **Require
    branches to be up to date before merging**. If missing, wait for the real

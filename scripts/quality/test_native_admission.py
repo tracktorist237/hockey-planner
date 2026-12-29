@@ -4,6 +4,7 @@ import json
 import os
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -29,11 +30,21 @@ class NativeTests(unittest.TestCase):
         api.pr['body'] = 'Independent-Review: arbitrary text'
         sample.required.pop()  # No fabricated delivery/admission check.
         self.settings = settings = api.env
-        settings.update(HP95_POLICY_SHA=fixture.POLICY.revision, HP95_REVIEWER_ID='7501',
+        settings.update(HP95_POLICY_SHA=fixture.POLICY.revision,
                         HP95_RULESET_ID='42', HP95_STAGING_AUTODEPLOY=native.LIVE,
                         GITHUB_RUN_ATTEMPT='1', GITHUB_ACTOR_ID='74918383',
                         GITHUB_REF_PROTECTED='true', EXPECTED_SHA=SOURCE)
         rows = api.rows
+        self.commit = rows['commits/' + SOURCE]['commit']
+        self.report = dict(id=678, user=gate.OWNER.copy(), author_association='OWNER',
+                           created_at=fixture.REVIEWED, updated_at=fixture.REVIEWED,
+                           issue_url=f'https://api.github.com/repos/{gate.REPOSITORY}/issues/95',
+                           performed_via_github_app={'id': 1144995, 'slug': 'chatgpt-codex-connector',
+                                                     'owner': {'id': 14957082, 'login': 'openai'}},
+                           body=(f'HP95/v1 #95 {HEAD} APPROVE\nBase {BEFORE} Candidate {CANDIDATE}\n'
+                                 'Author coordinator Reviewer read_only_agent\n\nChecked the full diff.'))
+        rows['issues/95/comments'] = [self.report]
+        self.bind()
         jobs = rows['actions/runs/10/attempts/1/jobs']
         jobs[0]['id'] = 401
         self.approved = dict(jobs[0], id=402, name='admission')
@@ -69,6 +80,11 @@ class NativeTests(unittest.TestCase):
         self.audit = fixture.FakeGitHub()
         self.audit.rows = {'rulesets/rule-suites?ref=refs%2Fheads%2Fdevelop&time_period=day': [self.suite],
                            'rulesets/rule-suites/2001': self.detail}
+
+    def bind(self):
+        title = 'HP-95 test ' + native.title_suffix(self.report)
+        self.api.pr['title'] = title
+        self.commit['message'] = 'Merge pull request #95 from tracktorist237/quality/hp-95\n\n' + title
 
     def issue(self):
         return native.snapshot(self.api, SOURCE, self.settings, self.api.event, audit=self.audit)
@@ -107,15 +123,15 @@ class NativeTests(unittest.TestCase):
                        (self.rules['conditions']['ref_name'], 'include', ['refs/heads/other']),
                        (self.ci_rule, 'strict_required_status_checks_policy', False),
                        (self.ci_rule['required_status_checks'][0], 'integration_id', 123),
-                       (self.pr_rule, 'required_approving_review_count', 0),
+                       (self.pr_rule, 'required_approving_review_count', -1),
                        (self.pr_rule, 'dismiss_stale_reviews_on_push', False),
                        (self.pr_rule, 'required_review_thread_resolution', False),
                        (self.codeql, 'tool', 'other'), (self.codeql, 'security_alerts_threshold', 'none'),
                        (self.codeql, 'alerts_threshold', 'none')])
 
     def test_untrusted_or_missing_reviews_never_count(self):
-        self.rejected([(self.settings, 'HP95_REVIEWER_ID', str(gate.OWNER['id'])),
-                       (self.api.pr['user'], 'id', 7501), (self.review['user'], 'id', 8),
+        self.rejected([(self.review['user'], 'id', gate.OWNER['id']),
+                       (self.api.pr['user'], 'id', 7501), (self.review['user'], 'id', 0),
                        (self.review, 'state', 'DISMISSED'), (self.review, 'state', 'COMMENTED'),
                        (self.review, 'commit_id', BEFORE), (self.review, 'submitted_at', '2026-10-31T12:00:00Z'),
                        (self.review, 'submitted_at', '2026-11-02T12:00:00Z')])
@@ -129,6 +145,56 @@ class NativeTests(unittest.TestCase):
 
     def test_review_order_must_be_unambiguous_at_github_precision(self):
         self.rejected([(self.review, 'submitted_at', EARLIER), (self.review, 'submitted_at', NOW)])
+
+    def test_owner_merge_needs_no_second_account_but_cannot_replace_required_reviews(self):
+        self.api.rows['pulls/95/reviews'] = []
+        self.pr_rule.update(required_approving_review_count=0, dismiss_stale_reviews_on_push=False)
+        self.assertEqual(self.issue(), native.snapshot(self.api, SOURCE, self.settings, self.api.event))
+        self.api.rows['pulls/95/reviews'].append(dict(self.review, state='CHANGES_REQUESTED'))
+        with self.assertRaises(gate.Blocked):
+            self.issue()
+        self.pr_rule.update(required_approving_review_count=2, dismiss_stale_reviews_on_push=True)
+        self.api.rows['pulls/95/reviews'] = [self.review, dict(self.review, id=121)]
+        with self.assertRaises(gate.Blocked):
+            self.issue()
+
+    def test_no_title_or_report_is_authority_alone(self):
+        report = self.report
+        app = report['performed_via_github_app']
+        self.rejected([(self.commit, 'message', 'Merge without a report'),
+                       (self.api.pr, 'title', self.api.pr['title'] + ' edited'),
+                       (report, 'body', report['body'] + ' edited'), (report, 'updated_at', NOW),
+                       (report, 'issue_url', report['issue_url'] + '0'), (report['user'], 'id', 20),
+                       (report, 'author_association', 'CONTRIBUTOR'), (report, 'id', 679),
+                       (report, 'performed_via_github_app', None), (app, 'slug', 'fake-app'),
+                       (app, 'id', 6445250), (app['owner'], 'id', 1)])
+        for rows in ([], [report, report.copy()], [report, dict(report, body=report['body'].replace(
+                'APPROVE', 'BLOCKED'))]):
+            with patch.dict(self.api.rows, {'issues/95/comments': rows}), self.assertRaises(gate.Blocked):
+                self.issue()
+
+    def test_even_a_bound_report_has_to_cover_the_exact_reviewed_candidate(self):
+        original = self.report['body']
+        for old, new in (('APPROVE', 'CHANGES REQUIRED'), ('APPROVE', 'BLOCKED'), ('#95', '#96'),
+                         (HEAD, BEFORE), (BEFORE, TREE), (CANDIDATE, SOURCE),
+                         ('read_only_agent', 'COORDINATOR'), ('Checked the full diff.', '')):
+            with self.subTest(old=old), patch.dict(self.report, body=original.replace(old, new)):
+                self.bind()
+                with self.assertRaises(gate.Blocked):
+                    self.issue()
+        self.bind()
+        for when in (EARLIER, NOW, '2026-11-02T00:00:00Z'):
+            with patch.dict(self.report, created_at=when, updated_at=when), self.assertRaises(gate.Blocked):
+                self.issue()
+
+    def test_coordinator_builds_the_title_from_public_readback_without_authentication(self):
+        script = Path(native.__file__)
+        result = subprocess.run([sys.executable, '-B', str(script), '--title-suffix'],
+                                input=json.dumps(self.report), env={}, text=True, timeout=5,
+                                capture_output=True, check=True)
+        self.assertEqual(result.stdout.strip(), native.title_suffix(self.report))
+        self.assertEqual(result.stderr, '')
+        self.assertRegex(result.stdout.strip(), r'^\[HP95:678:[A-Za-z0-9_-]{43}\]$')
 
     def test_staging_and_ci_inputs_stay_pinned_across_application_changes(self):
         tree = self.api.rows['git/trees/' + SOURCE]['tree']
@@ -189,7 +255,7 @@ class NativeTests(unittest.TestCase):
             # Stop at the first missing SSH setting. No real connection or key.
             with self.assertRaisesRegex(KeyError, 'VPS_HOST'):
                 transport.deliver(SOURCE)
-            for obj, key, value in [(self.review, 'state', 'DISMISSED'), (self.review, 'id', 1002),
+            for obj, key, value in [(self.review, 'state', 'DISMISSED'), (self.report, 'id', 1002),
                                     (self.workflow, 'state', 'disabled_manually'),
                                     (self.approved, 'conclusion', 'skipped'),
                                     (self.api.native, 'conclusion', 'failure'),
@@ -241,10 +307,18 @@ class NativeTests(unittest.TestCase):
         def ok(script, **values):
             return subprocess.run(['bash', '-c', script], env={**self.settings, **values},
                                   timeout=5, capture_output=True).returncode == 0
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        event = Path(tmp.name) / 'push.json'
+        self.settings['GITHUB_EVENT_PATH'] = str(event)
+        for message in ('Direct push', 'Merge without review', self.commit['message'] + ' edited'):
+            event.write_text(json.dumps(dict(self.api.event, head_commit=dict(id=SOURCE, message=message))))
+            self.assertFalse(ok(preflight))
+        event.write_text(json.dumps(dict(self.api.event, head_commit=dict(id=SOURCE, message=self.commit['message']))))
         self.assertTrue(ok(preflight))
         self.assertTrue(ok(preflight, HP95_STAGING_AUTODEPLOY=native.DRY))
         for key, value in [('HP93_APPROVED_HEAD', SOURCE), ('HP95_RULESET_ID', 'invalid'),
-                           ('HP95_POLICY_SHA', 'develop'), ('HP95_REVIEWER_ID', '74918383'),
+                           ('HP95_POLICY_SHA', 'develop'), ('HP95_STAGING_AUTODEPLOY', 'native-rules-v1'),
                            ('GITHUB_REF_PROTECTED', 'false'), ('GITHUB_RUN_ATTEMPT', '2'), ('RUNNER_DEBUG', '1')]:
             self.assertFalse(ok(preflight, **{key: value}))
         self.assertTrue(ok(last, HP95_RECEIPT=self.issue()))

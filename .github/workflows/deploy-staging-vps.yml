@@ -24,25 +24,34 @@ jobs:
     permissions: {}
     timeout-minutes: 2
     steps:
-      - name: Check the exact operator-approved revision without credentials
+      - name: Check staging mode and protected source without credentials
         shell: bash
         env:
           EXPECTED_SHA: ${{ github.sha }}
           HP93_APPROVED_HEAD: ${{ vars.HP93_APPROVED_HEAD }}
           HP95_STAGING_AUTODEPLOY: ${{ vars.HP95_STAGING_AUTODEPLOY }}
           HP95_POLICY_SHA: ${{ vars.HP95_POLICY_SHA }}
-          HP95_REVIEWER_ID: ${{ vars.HP95_REVIEWER_ID }}
           HP95_RULESET_ID: ${{ vars.HP95_RULESET_ID }}
         run: |
           set -euo pipefail
           [[ "$EXPECTED_SHA" =~ ^[0-9a-f]{40}$ && "$EXPECTED_SHA" != 0000000000000000000000000000000000000000 ]]
           if [[ -n "${HP95_STAGING_AUTODEPLOY:-}" ]]; then
-            [[ "$HP95_STAGING_AUTODEPLOY" == native-rules-v1 || "$HP95_STAGING_AUTODEPLOY" == verify-native-v1 ]]
+            [[ "$HP95_STAGING_AUTODEPLOY" == owner-merge-v1 || "$HP95_STAGING_AUTODEPLOY" == verify-owner-merge-v1 ]]
             [[ -z "${HP93_APPROVED_HEAD:-}" && "$GITHUB_RUN_ATTEMPT" == 1 && "$GITHUB_REF_PROTECTED" == true ]]
             [[ "$GITHUB_ACTOR_ID" == 74918383 && "$GITHUB_TRIGGERING_ACTOR" == tracktorist237 && -z "${RUNNER_DEBUG:-}" ]]
             [[ "$HP95_POLICY_SHA" =~ ^[0-9a-f]{40}$ && "$HP95_POLICY_SHA" != 0000000000000000000000000000000000000000 ]]
-            [[ "$HP95_REVIEWER_ID" =~ ^[1-9][0-9]{0,18}$ && "$HP95_REVIEWER_ID" != 74918383 ]]
             [[ "$HP95_RULESET_ID" =~ ^[1-9][0-9]{0,18}$ ]]
+            # Reject an unprepared push before asking for either protected environment.
+            python3 -I -B - "$GITHUB_EVENT_PATH" "$EXPECTED_SHA" <<'PY'
+          import json, re, sys
+          with open(sys.argv[1], encoding='utf-8') as stream:
+              event = json.load(stream)
+          commit = event.get('head_commit') or {}
+          if (commit.get('id') != sys.argv[2] or event.get('forced') is not False or
+                  not re.fullmatch(r'Merge pull request #[1-9][0-9]* from tracktorist237/[^\n]+\n\n[^\n]+ \[HP95:[1-9][0-9]*:[\w-]{43}\]\n?',
+                                   commit.get('message', ''), re.ASCII)):
+              sys.exit('::error::Missing the prepared owner merge. Staging remains locked.')
+          PY
             exit 0
           fi
           if [[ "${HP93_APPROVED_HEAD:-}" != "$EXPECTED_SHA" ]]; then
@@ -61,7 +70,7 @@ jobs:
     needs: [validation, activation]
     if: >-
       github.event_name == 'push' && github.ref == 'refs/heads/develop' && github.repository == 'tracktorist237/hockey-planner' &&
-      (vars.HP95_STAGING_AUTODEPLOY == 'native-rules-v1' || vars.HP95_STAGING_AUTODEPLOY == 'verify-native-v1')
+      (vars.HP95_STAGING_AUTODEPLOY == 'owner-merge-v1' || vars.HP95_STAGING_AUTODEPLOY == 'verify-owner-merge-v1')
     runs-on: ubuntu-latest
     timeout-minutes: 25
     permissions:
@@ -98,7 +107,6 @@ jobs:
           HP93_APPROVED_HEAD: ${{ vars.HP93_APPROVED_HEAD }}
           HP95_STAGING_AUTODEPLOY: ${{ vars.HP95_STAGING_AUTODEPLOY }}
           HP95_POLICY_SHA: ${{ vars.HP95_POLICY_SHA }}
-          HP95_REVIEWER_ID: ${{ vars.HP95_REVIEWER_ID }}
           HP95_RULESET_ID: ${{ vars.HP95_RULESET_ID }}
         run: python3 -B scripts/quality/native_admission.py
 
@@ -108,7 +116,7 @@ jobs:
       (!cancelled()) && github.event_name == 'push' && github.ref == 'refs/heads/develop' && github.repository == 'tracktorist237/hockey-planner' &&
       needs.validation.result == 'success' && needs.activation.result == 'success' &&
       ((vars.HP95_STAGING_AUTODEPLOY == '' && needs.admission.result == 'skipped') ||
-      (vars.HP95_STAGING_AUTODEPLOY == 'native-rules-v1' && needs.admission.result == 'success' && needs.admission.outputs.receipt != ''))
+      (vars.HP95_STAGING_AUTODEPLOY == 'owner-merge-v1' && needs.admission.result == 'success' && needs.admission.outputs.receipt != ''))
     permissions:
       contents: read
       actions: read
@@ -130,7 +138,7 @@ jobs:
         run: |
           set -euo pipefail
           [[ "$EXPECTED_SHA" =~ ^[0-9a-f]{40}$ && "$EXPECTED_SHA" != 0000000000000000000000000000000000000000 ]]
-          if [[ "$HP95_STAGING_AUTODEPLOY" == native-rules-v1 ]]; then
+          if [[ "$HP95_STAGING_AUTODEPLOY" == owner-merge-v1 ]]; then
             [[ -z "${HP93_APPROVED_HEAD:-}" && "$HP95_RECEIPT" =~ ^sha256:[0-9a-f]{64}$ ]]
           else
             test -z "$HP95_STAGING_AUTODEPLOY"
@@ -150,10 +158,9 @@ jobs:
           HP93_APPROVED_HEAD: ${{ vars.HP93_APPROVED_HEAD }}
           HP95_STAGING_AUTODEPLOY: ${{ vars.HP95_STAGING_AUTODEPLOY }}
           HP95_POLICY_SHA: ${{ vars.HP95_POLICY_SHA }}
-          HP95_REVIEWER_ID: ${{ vars.HP95_REVIEWER_ID }}
           HP95_RULESET_ID: ${{ vars.HP95_RULESET_ID }}
           HP95_RECEIPT: ${{ needs.admission.outputs.receipt }}
-          GH_TOKEN: ${{ vars.HP95_STAGING_AUTODEPLOY == 'native-rules-v1' && github.token || '' }}
+          GH_TOKEN: ${{ vars.HP95_STAGING_AUTODEPLOY == 'owner-merge-v1' && github.token || '' }}
           VPS_HOST: ${{ secrets.VPS_HOST }}
           VPS_USER: ${{ secrets.VPS_USER }}
           VPS_SSH_KEY: ${{ secrets.VPS_SSH_KEY }}

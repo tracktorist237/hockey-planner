@@ -1,6 +1,6 @@
 """HP-95 candidate reconstruction and offline attestation experiment.
 
-Only candidate() is shared with native admission. This module cannot establish
+The staging reader uses the CI facts only. This module cannot establish
 GitHub's native comparison policy or authorize a deployment on its own.
 """
 from dataclasses import dataclass
@@ -74,6 +74,12 @@ def protected_tip(api, expected, policy):
 
 
 def candidate(api, pr, policy, before):
+    data, finished = ci_facts(api, pr, before)
+    data.update(policy=policy.revision, gateApp=policy.app_id, reviewer=policy.reviewer_id)
+    return data, finished
+
+
+def ci_facts(api, pr, before):
     """Reconstruct B/H/M/T using the exact test merge from both workflow attempts."""
     number = positive(pr['number'])
     for side in ('base', 'head'):
@@ -106,8 +112,7 @@ def candidate(api, pr, policy, before):
     finished = max(timestamp(job['completed_at']) for job in
                    [*quality_jobs.values(), *security_jobs.values(), native])
     return {'version': 1, 'repositoryId': gate.REPOSITORY_ID, 'prId': positive(pr['id']),
-            'number': number, 'policy': policy.revision, 'gateApp': policy.app_id,
-            'reviewer': policy.reviewer_id, 'base': pr['base']['sha'], 'head': head,
+            'number': number, 'base': pr['base']['sha'], 'head': head,
             'merge': merge, 'tree': tree, 'quality': quality, 'security': security,
             'codeql': {'upload': upload, 'analysis': analysis, 'check': positive(native['id'])}}, finished
 

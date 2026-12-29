@@ -33,7 +33,7 @@ def verify(staging, validation):
     admission = staging['jobs']['admission']
     assert admission['permissions'] == deploy['permissions'] == read
     assert admission['needs'] == ['validation', 'activation']
-    assert admission['if'] == GUARD + " && (vars.HP95_STAGING_AUTODEPLOY == 'native-rules-v1' || vars.HP95_STAGING_AUTODEPLOY == 'verify-native-v1')"
+    assert admission['if'] == GUARD + " && (vars.HP95_STAGING_AUTODEPLOY == 'owner-merge-v1' || vars.HP95_STAGING_AUTODEPLOY == 'verify-owner-merge-v1')"
     assert admission['environment'] == {'name': 'hp95-admission', 'deployment': False}
     assert admission['outputs'] == {'receipt': '${{ steps.verify.outputs.receipt }}'}
     assert set(admission) == {'needs', 'if', 'environment', 'permissions', 'steps', 'outputs', 'runs-on', 'timeout-minutes'}
@@ -50,7 +50,7 @@ def verify(staging, validation):
     assert deploy['needs'] == ['validation', 'activation', 'admission']
     assert deploy['if'] == ("(!cancelled()) && " + GUARD + " && needs.validation.result == 'success' && needs.activation.result == 'success' && "
                             "((vars.HP95_STAGING_AUTODEPLOY == '' && needs.admission.result == 'skipped') || "
-                            "(vars.HP95_STAGING_AUTODEPLOY == 'native-rules-v1' && needs.admission.result == 'success' && needs.admission.outputs.receipt != ''))")
+                            "(vars.HP95_STAGING_AUTODEPLOY == 'owner-merge-v1' && needs.admission.result == 'success' && needs.admission.outputs.receipt != ''))")
     assert 'staging_admission.py' not in str(staging) and 'github.token' not in str(activation)
     assert deploy['environment'] == smoke['environment'] == 'staging-smoke'
     assert smoke['needs'] == 'deploy' and smoke['if'] == "(!cancelled()) && needs.deploy.result == 'success' && " + GUARD
@@ -71,7 +71,7 @@ def verify(staging, validation):
     assert gate['run'].splitlines() == [
         'set -euo pipefail',
         '[[ "$EXPECTED_SHA" =~ ^[0-9a-f]{40}$ && "$EXPECTED_SHA" != ' + '0' * 40 + ' ]]',
-        'if [[ "$HP95_STAGING_AUTODEPLOY" == native-rules-v1 ]]; then',
+        'if [[ "$HP95_STAGING_AUTODEPLOY" == owner-merge-v1 ]]; then',
         '  [[ -z "${HP93_APPROVED_HEAD:-}" && "$HP95_RECEIPT" =~ ^sha256:[0-9a-f]{64}$ ]]',
         'else',
         '  test -z "$HP95_STAGING_AUTODEPLOY"',
@@ -82,7 +82,7 @@ def verify(staging, validation):
                            'HP93_APPROVED_HEAD': '${{ vars.HP93_APPROVED_HEAD }}',
                            'HP95_STAGING_AUTODEPLOY': '${{ vars.HP95_STAGING_AUTODEPLOY }}',
                            'HP95_RECEIPT': '${{ needs.admission.outputs.receipt }}'}
-    pins = {k: '${{ vars.' + k + ' }}' for k in ('HP95_RULESET_ID', 'HP95_REVIEWER_ID', 'HP95_POLICY_SHA')}
+    pins = {k: '${{ vars.' + k + ' }}' for k in ('HP95_RULESET_ID', 'HP95_POLICY_SHA')}
     shared = {**pins, **{k: v for k, v in gate['env'].items() if k != 'HP95_RECEIPT'}}
     assert preflight['env'] == shared
     assert check['env'] == {**{k: v for k, v in shared.items() if k != 'EXPECTED_SHA'},
@@ -90,7 +90,7 @@ def verify(staging, validation):
                             'APP_SLUG': '${{ steps.app.outputs.app-slug }}'}
     assert command['run'] == 'python scripts/quality/deploy_frontend_ssh.py --expected-sha "$EXPECTED_SHA"'
     assert command['env'] == {**gate['env'], **pins,
-        'GH_TOKEN': "${{ vars.HP95_STAGING_AUTODEPLOY == 'native-rules-v1' && github.token || '' }}",
+        'GH_TOKEN': "${{ vars.HP95_STAGING_AUTODEPLOY == 'owner-merge-v1' && github.token || '' }}",
         **{key: '${{ secrets.' + key + ' }}' for key in ('VPS_HOST', 'VPS_USER', 'VPS_SSH_KEY', 'STAGING_KNOWN_HOSTS')}}
     assert 'secrets.' not in str({key: value for key, value in deploy.items() if key != 'steps'})
     assert all('secrets.' not in str(step) for step in steps[:-1])

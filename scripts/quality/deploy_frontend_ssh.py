@@ -37,7 +37,7 @@ def deliver(expected):
     if (sys.platform != 'linux' or not re.fullmatch('[0-9a-f]{40}', expected)
             or expected == '0' * 40 or env.get('GITHUB_SHA') != expected):
         raise ValueError('Operator activation not approved')
-    if mode == 'native-rules-v1':
+    if mode == 'owner-merge-v1':
         from native_admission import recheck
         recheck(expected)
     elif mode or env.get('HP95_RECEIPT') or env.get('HP93_APPROVED_HEAD') != expected:

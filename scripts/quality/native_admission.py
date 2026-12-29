@@ -3,6 +3,8 @@
 The isolated rules job reads the historical decision. The transport reconstructs
 the same live evidence before accessing SSH settings. No check or approval writes.
 """
+import base64
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -16,9 +18,9 @@ import staging_admission as gate
 from pr_candidate import positive
 from staging_admission import require, sha, timestamp
 
-DRY = 'verify-native-v1'
-LIVE = 'native-rules-v1'
-APP_ID = 6445250
+DRY = 'verify-owner-merge-v1'
+LIVE = 'owner-merge-v1'
+CONNECTOR_ID = 1144995
 REF = 'refs/heads/develop'
 REQUIRED = {'pull_request', 'required_status_checks', 'code_scanning'}
 CHECKS = gate.QUALITY_JOBS | {'Deterministic dependency audit', 'candidate / Verify CodeQL candidate'}
@@ -44,7 +46,10 @@ def rules(api, ruleset, merged_at):
         return receipt.one([r['parameters'] for r in rule['rules'] if r['type'] == kind])
 
     pr = params('pull_request')
-    require(positive(pr['required_approving_review_count']) and pr['dismiss_stale_reviews_on_push'] is True)
+    required = pr['required_approving_review_count']
+    require(type(required) is int and required >= 0)
+    if required:
+        require(pr['dismiss_stale_reviews_on_push'] is True)
     require(pr['required_review_thread_resolution'] is True)
     status = params('required_status_checks')
     require(status['strict_required_status_checks_policy'] is True)
@@ -53,7 +58,7 @@ def rules(api, ruleset, merged_at):
         require(check['integration_id'] == 15368)
     codeql = receipt.one([c for c in params('code_scanning')['code_scanning_tools'] if c['tool'] == 'CodeQL'])
     require(codeql['alerts_threshold'] == 'all' and codeql['security_alerts_threshold'] == 'all')
-    return rule['updated_at']
+    return rule['updated_at'], required
 
 
 def enforce_merge(audit, ruleset, base, expected):
@@ -91,16 +96,52 @@ def controls(api, revision):
     return paths
 
 
-def independent_review(api, pr, reviewer, finished, cutoff):
-    require(positive(pr['user']['id']) != reviewer)
-    reviews = api.collection(f"pulls/{positive(pr['number'])}/reviews")
-    current = [r for r in reviews if r['commit_id'] == pr['head']['sha']]
+def title_suffix(comment):
+    """The coordinator derives this from GitHub's readback, never from PR input."""
+    body = comment['body'].encode('utf-8')
+    digest = base64.urlsafe_b64encode(hashlib.sha256(body).digest()).decode('ascii').rstrip('=')
+    return f"[HP95:{positive(comment['id'])}:{digest}]"
+
+
+def owner_review(api, pr, published, data, finished, cutoff, required):
+    """The human merge attests a procedural review. No GitHub approval is forged."""
+    number, head = data['number'], data['head']
+    title = pr['title']
+    require(len(title.splitlines()) == 1 and title.count('[HP95:') == 1)
+    message = f"Merge pull request #{number} from {gate.OWNER['login']}/{pr['head']['ref']}\n\n{title}"
+    require(published['commit']['message'].rstrip('\n') == message)
+
+    # Read the complete conversation so a second decision on this head is ambiguous.
+    comments = api.collection(f'issues/{number}/comments')
+    prefix = f'HP95/v1 #{number} {head} '
+    report = receipt.one([c for c in comments if c['body'].startswith(prefix)])
+    gate.owner(report['user'])
+    require(report['author_association'] == 'OWNER')
+    require(report['issue_url'] == f'https://api.github.com/repos/{gate.REPOSITORY}/issues/{number}')
+    app = report.get('performed_via_github_app') or {}
+    require(app.get('id') == CONNECTOR_ID and app.get('slug') == 'chatgpt-codex-connector')
+    require(app['owner']['id'] == 14957082 and app['owner']['login'] == 'openai')
+    require(report['created_at'] == report['updated_at'])
+    require(finished < timestamp(report['created_at']) < cutoff)
+    require(title.endswith(' ' + title_suffix(report)))
+    header, separator, details = report['body'].replace('\r\n', '\n').partition('\n\n')
+    require(separator and details.strip())
+    lines = header.splitlines()
+    require(len(lines) == 3 and lines[0] == prefix + 'APPROVE')
+    require(lines[1] == f"Base {data['base']} Candidate {data['merge']}")
+    sessions = re.fullmatch(r'Author ([a-zA-Z0-9._/-]{1,120}) Reviewer ([a-zA-Z0-9._/-]{1,120})', lines[2])
+    require(sessions and sessions[1].casefold() != sessions[2].casefold())
+
+    # Existing native review requirements remain additive. An owner attestation
+    # never substitutes for any formal approval required by GitHub.
+    reviews = api.collection(f'pulls/{number}/reviews')
+    current = [r for r in reviews if r['commit_id'] == head]
     require(all(r['state'] in ('COMMENTED', 'APPROVED') for r in current))
-    selected = receipt.one([r for r in current if r['user']['id'] == reviewer and r['state'] == 'APPROVED'])
-    require(selected['user']['type'] in ('Bot', 'User'))
-    # Equal second-resolution timestamps cannot establish the required order.
-    require(finished < timestamp(selected['submitted_at']) < cutoff)
-    return positive(selected['id'])
+    actors = {positive(r['user']['id']) for r in current if r['state'] == 'APPROVED'
+              and r['user']['id'] not in (pr['user']['id'], gate.OWNER['id'])
+              and finished < timestamp(r['submitted_at']) < cutoff}
+    require(len(actors) >= required)
+    return {'report': title_suffix(report), 'approvers': sorted(actors)}
 
 
 def push_checks(api, expected, run_id, *, rechecking):
@@ -126,7 +167,7 @@ def snapshot(api, expected, env, event, *, audit=None, report=lambda _: None):
     require(not env.get('HP93_APPROVED_HEAD') and env['GITHUB_RUN_ATTEMPT'] == '1')
     require(not env.get('RUNNER_DEBUG') and env['GITHUB_ACTOR_ID'] == str(gate.OWNER['id']))
     gate.push_context(expected, env, event)
-    policy = receipt.Policy(env['HP95_POLICY_SHA'], number(env['HP95_REVIEWER_ID']), APP_ID)
+    policy = sha(env['HP95_POLICY_SHA'])
     ruleset = number(env['HP95_RULESET_ID'])
     gate.current_branch(api, expected)
     report('Checking develop validation and security jobs')
@@ -135,24 +176,23 @@ def snapshot(api, expected, env, event, *, audit=None, report=lambda _: None):
     pr, published = gate.merged_identity(api, expected, event)
     cutoff = timestamp(pr['merged_at'])
     base = event['before']
-    # The reviewed head must contain the actual base. No manual digest in the
-    # review text, and no reuse of a review for a different combined tree.
+    # The reviewed head must already contain the actual merge base.
     head = pr['head']['sha']
     comparison = api.get(f'compare/{base}...{head}?per_page=1')
     require(comparison['status'] == 'ahead' and comparison['merge_base_commit']['sha'] == base)
-    require(controls(api, policy.revision) == controls(api, base) == controls(api, expected))
+    require(controls(api, policy) == controls(api, base) == controls(api, expected))
     report('Matching both PR workflows, CodeQL analysis and merged tree')
-    data, finished = receipt.candidate(api, pr, policy, cutoff)
+    data, finished = receipt.ci_facts(api, pr, cutoff)
     require(gate.merge_tree(published, expected, pr) == data['tree'])
     require(api.get('commits/' + head)['commit']['tree']['sha'] == data['tree'])
     if audit is not None:
         report('Checking the applied GitHub rules for this push')
         enforce_merge(audit, ruleset, base, expected)
     report('Checking the active develop ruleset')
-    data.update(mode=mode, source=expected, push=push, ruleset=ruleset,
-                rulesUpdated=rules(api, ruleset, cutoff))
-    report('Checking independent approval of this exact commit after CI')
-    data['reviewId'] = independent_review(api, pr, policy.reviewer_id, finished, cutoff)
+    updated, required = rules(api, ruleset, cutoff)
+    data.update(mode=mode, source=expected, push=push, ruleset=ruleset, rulesUpdated=updated, policy=policy)
+    report('Checking the owner merge and its exact independent review report')
+    data['review'] = owner_review(api, pr, published, data, finished, cutoff, required)
     report('Rechecking workflow state and current develop tip')
     require(api.get('actions/workflows/deploy-staging-vps.yml')['state'] == 'active')
     gate.current_branch(api, expected)
@@ -189,6 +229,9 @@ def recheck(expected):
 
 def main():
     try:
+        if sys.argv[1:] == ['--title-suffix']:
+            print(title_suffix(json.load(sys.stdin)))
+            return 0
         result = inspect(os.environ['GITHUB_SHA'], issuing=True)
         with open(os.environ['GITHUB_OUTPUT'], 'a', encoding='utf-8') as output:
             print('receipt=' + result, file=output)
