@@ -37,7 +37,7 @@ function Breakdown({ title, total, part, label, tone }: {
 }) {
   // The backend reads the counters separately. Don't invent a ratio if they disagree.
   const valid = isCount(part) && isCount(total) && total > 0 && part <= total;
-  const percent = valid ? (part / total) * 100 : 0;
+  const percent = valid ? (part * 100) / total : 0;
   const share = percent > 0 && percent < 1 ? "<1%" : percent > 99 && percent < 100 ? ">99%" : `${Math.round(percent)}%`;
 
   return (

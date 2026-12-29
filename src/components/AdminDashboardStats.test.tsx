@@ -57,6 +57,11 @@ test("each share has its own population and accessible counts", () => {
   expect(reports.getByText("3")).toBeVisible();
 });
 
+test("a half percentage point rounds up even when the fraction is not exactly representable", () => {
+  render(stats({ totalEvents: 200, eventsLast7Days: 29 }));
+  expect(screen.getByRole("img", { name: "Создано за 7 дней — 15%" })).toBeVisible();
+});
+
 test("an empty dashboard shows zero counts but no fictitious percentages", () => {
   render(stats({
     totalUsers: 0, totalTeams: 0, totalEvents: 0, eventsLast7Days: 0,
